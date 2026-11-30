@@ -1,0 +1,57 @@
+# Tag definitions. Every tag used by a card must be defined here (the build fails otherwise).
+#
+#   key:
+#     label: Display name            (default: the key)
+#     category: topic                (groups tags in the filter UI; any string)
+#     color: "#4f7cff"               (chip color)
+#     description: ...               (tooltip)
+#     parent: other-key              (filtering by the parent also matches this tag)
+#     weight: 1.5                    (>1 surfaces due cards with this tag sooner)
+
+# --- topics ---
+system-design:
+  label: System Design
+  category: topic
+  color: "#4f7cff"
+  description: Large-scale architecture questions
+distributed:
+  label: Distributed Systems
+  category: topic
+  color: "#7c5cff"
+  parent: system-design
+caching:
+  label: Caching
+  category: topic
+  color: "#14a38b"
+  parent: system-design
+algorithms:
+  label: Algorithms
+  category: topic
+  color: "#e0702b"
+arrays:
+  label: Arrays
+  category: topic
+  color: "#d4a017"
+  parent: algorithms
+graphs:
+  label: Graphs
+  category: topic
+  color: "#c2410c"
+  parent: algorithms
+
+# --- companies ---
+google:
+  label: Google
+  category: company
+  color: "#3b82f6"
+amazon:
+  label: Amazon
+  category: company
+  color: "#f59e0b"
+
+# --- priority ---
+must-know:
+  label: Must know
+  category: priority
+  color: "#dc2626"
+  weight: 2

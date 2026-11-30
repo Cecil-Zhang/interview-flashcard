@@ -1,0 +1,41 @@
+# Spaced-repetition settings (SuperMemo SM-2). Defaults are the original SM-2 values.
+#
+# Schedules are recomputed from your full review history on every load, so changing a value
+# here re-schedules everything retroactively, and every device uses the same settings.
+# Omitted keys fall back to the defaults shown.
+
+# SM-2 grades recall on a 0-5 scale; this is the quality each button records.
+#   5 perfect · 4 correct after hesitation · 3 correct with serious difficulty
+#   2 wrong, but the answer felt familiar · 1 wrong, remembered on seeing it · 0 blackout
+quality:
+  again: 1
+  hard: 3
+  good: 4
+  easy: 5
+
+# Quality below this = forgotten: repetitions restart at the first interval.
+passQuality: 3
+
+# Quality below this = repeat the card later in the same session until it scores at least
+# this much (SM-2 step 7). These repeats don't change the schedule.
+drillBelowQuality: 4
+drillDelayMinutes: 10
+
+# Ease factor (EF): each card starts at startEase and never drops below minEase.
+startEase: 2.5
+minEase: 1.3
+
+# Days until the review after the 1st and 2nd successful repetition.
+# From the 3rd on: next interval = previous interval × EF (rounded to whole days).
+firstIntervals: [1, 6]
+
+# After each successful review: EF' = EF + (a − (5 − q) × (b + (5 − q) × c))
+# With the defaults: q=5 → +0.10, q=4 → 0, q=3 → −0.14
+easeFormula:
+  a: 0.1
+  b: 0.08
+  c: 0.02
+
+# Original SM-2 leaves EF unchanged when a card is forgotten. Set true to also lower EF
+# on failure (q=1 → −0.54), as many SM-2 implementations do.
+failChangesEase: false
