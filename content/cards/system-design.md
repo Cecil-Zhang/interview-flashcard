@@ -8,7 +8,7 @@ tags: [system-design]
 Anything before the first `##` heading is ignored by the app, so this space can hold notes.
 
 ## How does consistent hashing minimize key movement when nodes are added or removed? {#consistent-hashing}
-<!-- tags: distributed, must-know | difficulty: medium -->
+<!-- tags: distributed | difficulty: medium -->
 
 ### Answer
 Both keys and nodes are hashed onto the same ring (e.g. `0 … 2^32-1`). A key belongs to the

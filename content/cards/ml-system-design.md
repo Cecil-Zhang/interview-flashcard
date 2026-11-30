@@ -21,7 +21,7 @@ tags: [ml-system-design]
 Spend most of the time on the parts that are specific to the problem, and state the tradeoffs explicitly.
 
 ## Design a recommendation system, for example a video feed. {#design-recommendation-system}
-<!-- tags: recommendation-systems, must-know | difficulty: hard -->
+<!-- tags: recommendation-systems | difficulty: hard -->
 
 ### Answer
 **Goal:** maximize long-term engagement (e.g. watch time or retention), not just clicks, which reward clickbait.
@@ -38,7 +38,7 @@ Spend most of the time on the parts that are specific to the problem, and state 
 **Key issues:** cold start for new users and items, position bias, feedback loops that create filter bubbles, and freshness (near-real-time features and frequent retraining).
 
 ## How does a two-tower model work for candidate retrieval? {#two-tower-retrieval}
-<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+<!-- tags: recommendation-systems | difficulty: medium -->
 
 ### Answer
 Two separate networks map a **query (user and context)** and an **item** into the same embedding space. The score is their dot product or cosine similarity:
@@ -125,7 +125,7 @@ where $w$ is the negative sampling rate.
 Use offline evaluation to filter candidates and online A/B tests to decide; counterfactual evaluation (inverse propensity scoring) can bridge the gap.
 
 ## What is training–serving skew, and how does a feature store help? {#training-serving-skew}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 **Training–serving skew** is any difference between the data or features the model saw in training and what it sees in production, causing silent accuracy loss. Causes:

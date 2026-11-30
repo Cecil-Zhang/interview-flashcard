@@ -8,7 +8,7 @@ tags: [linear-algebra]
 Anything before the first `##` heading is ignored by the app, so this space can hold notes.
 
 ## What is the norm of a vector {#what-is-the-norm-of-a-vector}
-<!-- tags: must-know | difficulty: easy -->
+<!-- tags: vector, must-know | difficulty: easy -->
 
 ### Answer
 $\|\vec{a}\|_2=\sqrt{a_1^2+\cdots+a_n^2}=\sqrt{\vec{a}\cdot\vec{a}}$ is called the length of a vector.
@@ -68,7 +68,7 @@ The **rank** is the number of linearly independent columns, which always equals 
 Example: $(1,0)$ and $(0,1)$ form a basis of $\mathbb{R}^2$; adding $(1,1)$ keeps the span but breaks independence.
 
 ## What are eigenvalues and eigenvectors, and how do you find them? {#eigenvalues-eigenvectors}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 For a square matrix $A$, a non-zero vector $v$ is an **eigenvector** with **eigenvalue** $\lambda$ if
@@ -110,7 +110,7 @@ Not every matrix is diagonalizable, e.g. $\begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pm
 A handy consequence: $A^k = Q \Lambda^k Q^{-1}$, so powers of $A$ are cheap once it is decomposed.
 
 ## What is the singular value decomposition (SVD)? {#svd}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 Every real $m \times n$ matrix factors as

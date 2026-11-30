@@ -27,7 +27,7 @@ def two_sum_sorted(nums, target):
 Time `O(n)`, extra space `O(1)`.
 
 ## Why does Dijkstra's algorithm fail with negative edge weights? {#dijkstra-negative-weights}
-<!-- tags: graphs, google, must-know | difficulty: medium -->
+<!-- tags: graphs, google | difficulty: medium -->
 
 ### Answer
 Dijkstra finalizes a node the first time it's popped from the priority queue, assuming no
