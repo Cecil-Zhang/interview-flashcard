@@ -1,4 +1,5 @@
 import type { Tag } from '../lib/types'
+import { CheckIcon } from './Icons'
 
 interface Props {
   tag: Tag | undefined
@@ -7,18 +8,45 @@ interface Props {
   onClick?: () => void
 }
 
+/** Quiet pill with a color dot; selectable when `onClick` is given. */
 export function TagChip({ tag, tagKey, active, onClick }: Props) {
-  const color = tag?.color ?? 'var(--accent)'
-  const className = `chip${active ? ' chip-active' : ''}${onClick ? ' chip-button' : ''}`
-  const style = { '--chip': color } as React.CSSProperties
+  const style = { '--dot': tag?.color ?? 'var(--gray)' } as React.CSSProperties
   const label = tag?.label ?? tagKey
-  return onClick ? (
-    <button type="button" className={className} style={style} onClick={onClick} title={tag?.description} aria-pressed={active}>
+  if (!onClick) {
+    return (
+      <span className="pill" style={style} title={tag?.description}>
+        <span className="dot" />
+        {label}
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className={`pill pill-select${active ? ' is-active' : ''}`}
+      style={style}
+      onClick={onClick}
+      title={tag?.description}
+      aria-pressed={active}
+    >
+      {active ? <CheckIcon className="pill-check" /> : <span className="dot" />}
       {label}
     </button>
-  ) : (
-    <span className={className} style={style} title={tag?.description}>
+  )
+}
+
+/** Same look for non-tag choices (domains, difficulty). */
+export function ChoicePill({ label, active, onClick, dot }: { label: string; active: boolean; onClick: () => void; dot?: string }) {
+  return (
+    <button
+      type="button"
+      className={`pill pill-select${active ? ' is-active' : ''}`}
+      style={dot ? ({ '--dot': dot } as React.CSSProperties) : undefined}
+      onClick={onClick}
+      aria-pressed={active}
+    >
+      {active ? <CheckIcon className="pill-check" /> : dot ? <span className="dot" /> : null}
       {label}
-    </span>
+    </button>
   )
 }

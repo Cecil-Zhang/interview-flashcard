@@ -3,6 +3,8 @@ import type { ReviewEntry } from '../lib/types'
 import type { Settings } from '../lib/storage'
 import { parseHistory, serializeHistory } from '../lib/storage'
 import type { SyncStatus } from '../lib/useSync'
+import { syncText } from './SyncIndicator'
+import { MinusIcon, PlusIcon } from './Icons'
 
 interface Props {
   settings: Settings
@@ -34,86 +36,109 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
     try {
       const entries = parseHistory(await file.text())
       onImport(entries)
-      setMessage(`Imported ${entries.length} review(s).`)
+      setMessage(`Imported ${entries.length} review${entries.length === 1 ? '' : 's'}.`)
     } catch (e) {
       setMessage(`Import failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
+  const setNewPerDay = (n: number) => onUpdate({ newPerDay: Math.min(500, Math.max(0, n)) })
+
   return (
-    <section className="settings">
-      <h3>Sync across devices</h3>
-      {settings.gistToken ? (
-        <>
-          <p>
-            Syncing to a secret Gist{settings.gistId ? <> (<code>{settings.gistId.slice(0, 8)}…</code>)</> : null}.{' '}
-            <SyncLine status={syncStatus} />
-          </p>
-          <div className="row">
-            <button type="button" onClick={onSyncNow} disabled={syncStatus.kind === 'syncing'}>
-              Sync now
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={() => onUpdate({ gistToken: undefined, gistId: undefined })}
+    <>
+      <section className="group">
+        <h3 className="section-header">Sync</h3>
+        {settings.gistToken ? (
+          <>
+            <div className="list">
+              <div className="row">
+                <span className="row-title">Status</span>
+                <span className={`row-value${syncStatus.kind === 'error' ? ' is-error' : ''}`}>{syncText(syncStatus)}</span>
+              </div>
+              {settings.gistId && (
+                <div className="row">
+                  <span className="row-title">Gist</span>
+                  <code className="row-value">{settings.gistId.slice(0, 8)}…</code>
+                </div>
+              )}
+              <button type="button" className="row row-button" onClick={onSyncNow} disabled={syncStatus.kind === 'syncing'}>
+                Sync Now
+              </button>
+              <button
+                type="button"
+                className="row row-button is-destructive"
+                onClick={() => onUpdate({ gistToken: undefined, gistId: undefined })}
+              >
+                Disconnect This Device
+              </button>
+            </div>
+            <p className="section-footer">Review history is kept in a secret GitHub Gist and merged across your devices.</p>
+          </>
+        ) : (
+          <>
+            <form
+              className="list"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (token.trim()) onUpdate({ gistToken: token.trim(), gistId: undefined })
+                setToken('')
+              }}
             >
-              Disconnect this device
-            </button>
+              <div className="row row-input">
+                <input
+                  type="password"
+                  placeholder="GitHub token (ghp_…)"
+                  autoComplete="off"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  aria-label="GitHub token"
+                />
+                <button type="submit" className="btn btn-filled btn-small" disabled={!token.trim()}>
+                  Connect
+                </button>
+              </div>
+            </form>
+            <p className="section-footer">
+              History is saved in this browser only. To share it between devices,{' '}
+              <a href={TOKEN_URL} target="_blank" rel="noreferrer">
+                create a GitHub token
+              </a>{' '}
+              with only the <code>gist</code> scope and paste it here on each device. It's stored only in this browser.
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className="group">
+        <h3 className="section-header">Study</h3>
+        <div className="list">
+          <div className="row">
+            <span className="row-title">New cards per day</span>
+            <div className="stepper">
+              <span className="stepper-value">{settings.newPerDay}</span>
+              <div className="stepper-buttons">
+                <button type="button" aria-label="Fewer" onClick={() => setNewPerDay(settings.newPerDay - 5)}>
+                  <MinusIcon />
+                </button>
+                <button type="button" aria-label="More" onClick={() => setNewPerDay(settings.newPerDay + 5)}>
+                  <PlusIcon />
+                </button>
+              </div>
+            </div>
           </div>
-        </>
-      ) : (
-        <>
-          <p>
-            Your history is saved in this browser only. To share it between phone and laptop,{' '}
-            <a href={TOKEN_URL} target="_blank" rel="noreferrer">
-              create a GitHub token
-            </a>{' '}
-            with <strong>only the <code>gist</code> scope</strong>, then paste it here on each device. It is stored only in
-            this browser.
-          </p>
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (token.trim()) onUpdate({ gistToken: token.trim(), gistId: undefined })
-              setToken('')
-            }}
-          >
-            <input
-              type="password"
-              placeholder="ghp_…"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-            />
-            <button type="submit" className="primary">
-              Connect
-            </button>
-          </form>
-        </>
-      )}
+        </div>
+      </section>
 
-      <h3>Study</h3>
-      <label className="row">
-        New cards per day
-        <input
-          type="number"
-          min={0}
-          max={500}
-          value={settings.newPerDay}
-          onChange={(e) => onUpdate({ newPerDay: Math.max(0, Number(e.target.value) || 0) })}
-        />
-      </label>
-
-      <h3>Backup</h3>
-      <div className="row">
-        <button type="button" onClick={exportHistory}>
-          Export history
-        </button>
-        <button type="button" onClick={() => fileInput.current?.click()}>
-          Import history
-        </button>
+      <section className="group">
+        <h3 className="section-header">Backup</h3>
+        <div className="list">
+          <button type="button" className="row row-button" onClick={exportHistory}>
+            Export History
+          </button>
+          <button type="button" className="row row-button" onClick={() => fileInput.current?.click()}>
+            Import History
+          </button>
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -125,33 +150,26 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
             e.target.value = ''
           }}
         />
-      </div>
-      {message && <p className="hint">{message}</p>}
+        {message && <p className="section-footer">{message}</p>}
+      </section>
 
-      <h3>Danger zone</h3>
-      <button
-        type="button"
-        className="danger"
-        onClick={() => {
-          if (confirm('Delete all review history stored in this browser? (Synced history in the Gist is not touched.)')) onReset()
-        }}
-      >
-        Clear local history
-      </button>
-      <p className="hint">{log.length} review(s) stored locally.</p>
-    </section>
+      <section className="group">
+        <div className="list">
+          <button
+            type="button"
+            className="row row-button is-destructive"
+            onClick={() => {
+              if (confirm('Delete all review history stored in this browser? (Synced history in the Gist is not touched.)'))
+                onReset()
+            }}
+          >
+            Clear Local History
+          </button>
+        </div>
+        <p className="section-footer">
+          {log.length} review{log.length === 1 ? '' : 's'} stored on this device.
+        </p>
+      </section>
+    </>
   )
-}
-
-export function SyncLine({ status }: { status: SyncStatus }) {
-  switch (status.kind) {
-    case 'off':
-      return <span className="hint">Not synced</span>
-    case 'syncing':
-      return <span className="hint">Syncing…</span>
-    case 'ok':
-      return <span className="hint">Synced {new Date(status.at).toLocaleTimeString()}</span>
-    case 'error':
-      return <span className="error">Sync failed: {status.message}</span>
-  }
 }

@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000
 function streak(log: ReviewEntry[], now: number): number {
   const days = new Set(log.map((e) => startOfDay(e.t)))
   let d = startOfDay(now)
-  if (!days.has(d)) d -= DAY // today not done yet doesn't break the streak
+  if (!days.has(d)) d = startOfDay(d - DAY / 2) // today not done yet doesn't break the streak
   let n = 0
   while (days.has(d)) {
     n++
@@ -23,12 +23,16 @@ function streak(log: ReviewEntry[], now: number): number {
   return n
 }
 
+function rateColor(rate: number): string {
+  return rate >= 0.8 ? 'var(--green)' : rate >= 0.6 ? 'var(--orange)' : 'var(--red)'
+}
+
 export function StatsView({ cards, tags, states, log, now }: Props) {
   const known = new Set(cards.map((c) => c.id))
   const seen = cards.filter((c) => states.has(c.id))
   const dueNow = seen.filter((c) => states.get(c.id)!.due <= now).length
-  const dueTomorrow = seen.filter((c) => states.get(c.id)!.due <= startOfDay(now) + 2 * DAY).length - dueNow
-  const today = log.filter((e) => e.t >= startOfDay(now))
+  const dueTomorrow = Math.max(0, seen.filter((c) => states.get(c.id)!.due <= startOfDay(now) + 2 * DAY).length - dueNow)
+  const today = log.filter((e) => e.t >= startOfDay(now)).length
   const mature = seen.filter((c) => states.get(c.id)!.interval >= 21).length
 
   // Per-tag recall rate: share of reviews not graded "Again".
@@ -42,9 +46,7 @@ export function StatsView({ cards, tags, states, log, now }: Props) {
       perTag.set(t, s)
     }
   }
-  const tagRows = [...perTag]
-    .map(([t, s]) => ({ t, ...s, rate: s.ok / s.total }))
-    .sort((a, b) => a.rate - b.rate)
+  const tagRows = [...perTag].map(([t, s]) => ({ t, ...s, rate: s.ok / s.total })).sort((a, b) => a.rate - b.rate)
 
   const weakest = seen
     .map((c) => ({ c, s: states.get(c.id)! }))
@@ -55,69 +57,76 @@ export function StatsView({ cards, tags, states, log, now }: Props) {
   const orphaned = new Set(log.filter((e) => !known.has(e.c)).map((e) => e.c)).size
 
   return (
-    <section className="stats">
+    <>
       <div className="tiles">
-        <Tile label="Due now" value={dueNow} />
-        <Tile label="Due by tomorrow" value={Math.max(0, dueTomorrow)} />
-        <Tile label="Reviewed today" value={today.length} />
-        <Tile label="Day streak" value={streak(log, now)} />
-        <Tile label="Cards seen" value={`${seen.length}/${cards.length}`} />
-        <Tile label="Mature (≥21d)" value={mature} />
+        <Tile label="Due now" value={dueNow} color="var(--green)" />
+        <Tile label="Due by tomorrow" value={dueTomorrow} color="var(--teal)" />
+        <Tile label="Reviewed today" value={today} color="var(--blue)" />
+        <Tile label="Day streak" value={streak(log, now)} color="var(--orange)" />
+        <Tile label="Cards seen" value={seen.length} sub={`of ${cards.length}`} color="var(--indigo)" />
+        <Tile label="Mature (≥ 21 days)" value={mature} color="var(--purple)" />
       </div>
 
-      <h3>Recall by tag</h3>
-      {tagRows.length ? (
-        <table>
-          <thead>
-            <tr>
-              <th>Tag</th>
-              <th>Reviews</th>
-              <th>Recalled</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tagRows.map((r) => (
-              <tr key={r.t}>
-                <td>{tags[r.t]?.label ?? r.t}</td>
-                <td>{r.total}</td>
-                <td>{Math.round(r.rate * 100)}%</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p className="hint">No reviews yet.</p>
-      )}
+      <section className="group">
+        <h3 className="section-header">Recall by tag</h3>
+        <div className="list">
+          {tagRows.length ? (
+            tagRows.map((r) => (
+              <div className="row row-stacked" key={r.t}>
+                <div className="row-main">
+                  <span className="row-title">
+                    <span className="dot" style={{ '--dot': tags[r.t]?.color ?? 'var(--gray)' } as React.CSSProperties} />
+                    {tags[r.t]?.label ?? r.t}
+                  </span>
+                  <span className="row-value">
+                    {Math.round(r.rate * 100)}% <small>· {r.total}</small>
+                  </span>
+                </div>
+                <div className="meter">
+                  <div style={{ width: `${r.rate * 100}%`, background: rateColor(r.rate) }} />
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="row row-empty">No reviews yet</div>
+          )}
+        </div>
+        <p className="section-footer">Share of reviews not graded “Again”, weakest first.</p>
+      </section>
 
-      <h3>Struggling cards</h3>
-      {weakest.length ? (
-        <ul className="weak">
-          {weakest.map(({ c, s }) => (
-            <li key={c.id}>
-              <span dangerouslySetInnerHTML={{ __html: c.titleHtml }} />{' '}
-              <small className="hint">
-                {s.lapses} lapse{s.lapses === 1 ? '' : 's'} · {c.domain}
-              </small>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="hint">Nothing here yet.</p>
-      )}
-
-      {orphaned > 0 && (
-        <p className="hint">
-          {orphaned} card id{orphaned === 1 ? '' : 's'} in your history no longer exist in the content (renamed or removed).
-        </p>
-      )}
-    </section>
+      <section className="group">
+        <h3 className="section-header">Struggling cards</h3>
+        <div className="list">
+          {weakest.length ? (
+            weakest.map(({ c, s }) => (
+              <div className="row row-stacked" key={c.id}>
+                <span className="row-title" dangerouslySetInnerHTML={{ __html: c.titleHtml }} />
+                <span className="row-subtitle">
+                  {c.domain} · {s.lapses} lapse{s.lapses === 1 ? '' : 's'}
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className="row row-empty">Nothing here yet</div>
+          )}
+        </div>
+        {orphaned > 0 && (
+          <p className="section-footer">
+            {orphaned} card id{orphaned === 1 ? '' : 's'} in your history no longer exist in the content (renamed or removed).
+          </p>
+        )}
+      </section>
+    </>
   )
 }
 
-function Tile({ label, value }: { label: string; value: string | number }) {
+function Tile({ label, value, sub, color }: { label: string; value: number; sub?: string; color: string }) {
   return (
-    <div className="tile">
-      <div className="tile-value">{value}</div>
+    <div className="tile" style={{ '--tile': color } as React.CSSProperties}>
+      <div className="tile-value">
+        {value}
+        {sub && <small> {sub}</small>}
+      </div>
       <div className="tile-label">{label}</div>
     </div>
   )

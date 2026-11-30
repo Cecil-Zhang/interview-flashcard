@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { Card, CardState, Grade, SchedulerConfig, Tag } from '../lib/types'
 import { GRADE_LABELS, formatDuration, previewIntervals } from '../lib/scheduler'
 import { TagChip } from './TagChip'
+import { DIFFICULTY_COLORS } from './FilterSheet'
 
 interface Props {
   card: Card
@@ -25,6 +26,7 @@ export function Flashcard({ card, state, tags, scheduler, revealed, now, onRevea
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (document.querySelector('.sheet')) return
       if (!revealed && (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault()
         onReveal()
@@ -37,52 +39,66 @@ export function Flashcard({ card, state, tags, scheduler, revealed, now, onRevea
   }, [revealed, onReveal, onGrade])
 
   return (
-    <article className="card">
-      <header className="card-meta">
-        <span className="domain">{card.domain}</span>
-        {card.difficulty && <span className={`difficulty d-${card.difficulty}`}>{card.difficulty}</span>}
-        {!state && <span className="badge badge-new">new</span>}
-        {updated && <span className="badge badge-updated" title="Edited since your last review">updated</span>}
-      </header>
-
-      <h2 className="question" dangerouslySetInnerHTML={{ __html: card.titleHtml }} />
-      {card.tags.length > 0 && (
-        <div className="chips">
-          {card.tags.map((t) => (
-            <TagChip key={t} tagKey={t} tag={tags[t]} />
-          ))}
+    <>
+      <article className="card">
+        <div className="eyebrow">
+          <span>{card.domain}</span>
+          {card.difficulty && (
+            <span className="difficulty" style={{ '--dot': DIFFICULTY_COLORS[card.difficulty] } as React.CSSProperties}>
+              <span className="dot" />
+              {card.difficulty}
+            </span>
+          )}
+          {!state && <span className="badge badge-blue">New</span>}
+          {updated && (
+            <span className="badge badge-orange" title="Edited since your last review">
+              Updated
+            </span>
+          )}
         </div>
+
+        <h2 className="question" dangerouslySetInnerHTML={{ __html: card.titleHtml }} />
+        {card.questionHtml && <div className="md question-body" dangerouslySetInnerHTML={{ __html: card.questionHtml }} />}
+        {card.tags.length > 0 && (
+          <div className="pills">
+            {card.tags.map((t) => (
+              <TagChip key={t} tagKey={t} tag={tags[t]} />
+            ))}
+          </div>
+        )}
+
+        {revealed && (
+          <section className="answer">
+            <div className="answer-label">Answer</div>
+            <div className="md" dangerouslySetInnerHTML={{ __html: card.answerHtml }} />
+          </section>
+        )}
+      </article>
+
+      {state && (
+        <p className="footnote">
+          Reviewed {state.reviewCount}× · last {formatDuration(now - state.lastReview)} ago
+        </p>
       )}
-      {card.questionHtml && <div className="md" dangerouslySetInnerHTML={{ __html: card.questionHtml }} />}
 
-      {revealed ? (
-        <>
-          <hr />
-          <div className="md answer" dangerouslySetInnerHTML={{ __html: card.answerHtml }} />
-        </>
-      ) : null}
-
-      <footer className="card-actions">
+      <div className="actionbar">
         {revealed ? (
           <div className="grades">
             {GRADES.map((g) => (
-              <button key={g} type="button" className={`grade g-${g}`} onClick={() => onGrade(g)}>
-                <span>{GRADE_LABELS[g]}</span>
-                <small>{preview[g]}</small>
+              <button key={g} type="button" className={`grade grade-${g}`} onClick={() => onGrade(g)}>
+                <span className="grade-label">{GRADE_LABELS[g]}</span>
+                <span className="grade-sub">{preview[g]}</span>
+                <kbd>{g}</kbd>
               </button>
             ))}
           </div>
         ) : (
-          <button type="button" className="primary reveal" onClick={onReveal}>
-            Reveal answer
+          <button type="button" className="btn btn-filled btn-large" onClick={onReveal}>
+            Show Answer
+            <kbd>Space</kbd>
           </button>
         )}
-        {state && (
-          <p className="hint">
-            Reviewed {state.reviewCount}× · last {formatDuration(now - state.lastReview)} ago
-          </p>
-        )}
-      </footer>
-    </article>
+      </div>
+    </>
   )
 }

@@ -7,11 +7,19 @@ import type { Settings } from './lib/storage'
 import { loadLog, loadSettings, mergeLogs, saveLog, saveSettings } from './lib/storage'
 import { useSync } from './lib/useSync'
 import { Flashcard } from './components/Flashcard'
-import { FilterBar } from './components/FilterBar'
+import { FilterSheet, countActive } from './components/FilterSheet'
 import { StatsView } from './components/StatsView'
-import { SettingsView, SyncLine } from './components/SettingsView'
+import { SettingsView } from './components/SettingsView'
+import { SyncIndicator } from './components/SyncIndicator'
+import { CardsIcon, ChartIcon, CheckCircleIcon, FilterIcon, GearIcon } from './components/Icons'
 
 type View = 'study' | 'stats' | 'settings'
+
+const VIEWS: Array<{ id: View; title: string; Icon: typeof CardsIcon }> = [
+  { id: 'study', title: 'Study', Icon: CardsIcon },
+  { id: 'stats', title: 'Stats', Icon: ChartIcon },
+  { id: 'settings', title: 'Settings', Icon: GearIcon },
+]
 
 export default function App() {
   const { cards, tags, scheduler } = content
@@ -22,6 +30,7 @@ export default function App() {
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [revealed, setRevealed] = useState(false)
   const [practice, setPractice] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const setLog = useCallback((fn: (cur: ReviewEntry[]) => ReviewEntry[]) => {
     setLogState((cur) => {
@@ -94,40 +103,70 @@ export default function App() {
     return min
   }, [filtered, states, now])
 
+  const activeFilters = countActive(settings.filters)
+  const go = (v: View) => {
+    setView(v)
+    window.scrollTo({ top: 0 })
+  }
+  const closeFilters = useCallback(() => setFiltersOpen(false), [])
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <h1>Flashcards</h1>
-        <div className="counts" title="Due · New">
-          <span className="count-due">{queue.due.length}</span>
-          <span className="count-new">{queue.fresh.length}</span>
+    <div className={`app view-${view}`}>
+      <header className="navbar">
+        <div className="navbar-inner">
+          <div className="brand">
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width={22} height={22} />
+            Flashcards
+          </div>
+          <nav className="segmented" aria-label="Sections">
+            {VIEWS.map(({ id, title }) => (
+              <button key={id} type="button" className={view === id ? 'is-active' : ''} onClick={() => go(id)}>
+                {title}
+              </button>
+            ))}
+          </nav>
+          <div className="navbar-trailing" />
         </div>
-        <nav>
-          {(['study', 'stats', 'settings'] as View[]).map((v) => (
-            <button key={v} type="button" className={view === v ? 'tab tab-active' : 'tab'} onClick={() => setView(v)}>
-              {v[0].toUpperCase() + v.slice(1)}
-            </button>
-          ))}
-        </nav>
       </header>
 
-      <main>
+      <main className="content">
+        <div className="page-head">
+          <h1 className="large-title">{VIEWS.find((v) => v.id === view)!.title}</h1>
+          <div className="page-actions">
+            {view === 'study' && (
+              <button
+                type="button"
+                className={`icon-button${activeFilters ? ' is-tinted' : ''}`}
+                onClick={() => setFiltersOpen(true)}
+                aria-label={`Filters${activeFilters ? ` (${activeFilters} active)` : ''}`}
+                title="Filters"
+              >
+                <FilterIcon />
+                {activeFilters > 0 && <span className="icon-badge">{activeFilters}</span>}
+              </button>
+            )}
+            <SyncIndicator status={status} onClick={() => go('settings')} />
+          </div>
+        </div>
+
         {view === 'study' && (
           <>
-            <FilterBar
-              cards={cards}
-              tags={tags}
-              filters={settings.filters}
-              matching={filtered.length}
-              onChange={(filters) => {
-                updateSettings({ filters })
-                setCurrentId(null)
-              }}
-            />
+            <div className="counters">
+              <span className="counter counter-green">
+                <strong>{queue.due.length}</strong> due
+              </span>
+              <span className="counter counter-blue">
+                <strong>{queue.fresh.length}</strong> new
+              </span>
+              <button type="button" className="counter counter-plain" onClick={() => setFiltersOpen(true)}>
+                {activeFilters ? `${filtered.length} of ${cards.length} cards` : `${cards.length} cards`}
+              </button>
+            </div>
+
             {current ? (
               <>
                 {practice && !queue.due.length && !queue.fresh.length && (
-                  <p className="banner">Practice mode — nothing due, showing your weakest cards.</p>
+                  <p className="banner">Practice mode · nothing is due, so you're drilling your weakest cards.</p>
                 )}
                 <Flashcard
                   key={current.id}
@@ -144,15 +183,27 @@ export default function App() {
             ) : (
               <div className="empty">
                 {cards.length === 0 ? (
-                  <p>No cards yet. Add markdown files under <code>content/cards/</code>.</p>
+                  <>
+                    <h2>No cards yet</h2>
+                    <p>
+                      Add markdown files under <code>content/cards/</code>.
+                    </p>
+                  </>
                 ) : filtered.length === 0 ? (
-                  <p>No cards match the current filters.</p>
+                  <>
+                    <h2>No matching cards</h2>
+                    <p>Try removing some filters.</p>
+                    <button type="button" className="btn btn-tinted" onClick={() => setFiltersOpen(true)}>
+                      Edit Filters
+                    </button>
+                  </>
                 ) : (
                   <>
-                    <p className="big">All caught up 🎉</p>
-                    {Number.isFinite(nextDue) && <p className="hint">Next card due in {formatDuration(nextDue - now)}.</p>}
-                    <button type="button" className="primary" onClick={() => setPractice(true)}>
-                      Practice anyway
+                    <CheckCircleIcon className="empty-icon" />
+                    <h2>All caught up</h2>
+                    {Number.isFinite(nextDue) && <p>Next card is due in {formatDuration(nextDue - now)}.</p>}
+                    <button type="button" className="btn btn-tinted" onClick={() => setPractice(true)}>
+                      Practice Anyway
                     </button>
                   </>
                 )}
@@ -177,9 +228,27 @@ export default function App() {
         )}
       </main>
 
-      <footer className="statusbar">
-        <SyncLine status={status} />
-      </footer>
+      <nav className="tabbar" aria-label="Sections">
+        {VIEWS.map(({ id, title, Icon }) => (
+          <button key={id} type="button" className={view === id ? 'is-active' : ''} onClick={() => go(id)}>
+            <Icon />
+            <span>{title}</span>
+          </button>
+        ))}
+      </nav>
+
+      <FilterSheet
+        open={filtersOpen}
+        onClose={closeFilters}
+        cards={cards}
+        tags={tags}
+        filters={settings.filters}
+        matching={filtered.length}
+        onChange={(filters) => {
+          updateSettings({ filters })
+          setCurrentId(null)
+        }}
+      />
     </div>
   )
 }
