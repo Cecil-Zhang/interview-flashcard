@@ -38,15 +38,65 @@ graphs:
   category: topic
   color: "#c2410c"
   parent: algorithms
+
+# Math
+math:
+  label: Math
+  category: topic
+  color: "#0369a1"
+  description: Mathematical foundations for ML
 linear-algebra:
   label: Linear Algebra
   category: topic
   color: "#0891b2"
+  parent: math
 vector:
   label: Vectors
   category: topic
   color: "#0e7490"
   parent: linear-algebra
+probability:
+  label: Probability
+  category: topic
+  color: "#0d9488"
+  description: Probability and statistics
+  parent: math
+
+# Machine learning
+ml-basics:
+  label: ML Basics
+  category: topic
+  color: "#16a34a"
+  description: Core ML concepts (bias-variance, regularization, evaluation, classic models)
+reinforcement-learning:
+  label: Reinforcement Learning
+  category: topic
+  color: "#65a30d"
+llm:
+  label: LLM
+  category: topic
+  color: "#9333ea"
+  description: Large language models (pre-training, fine-tuning, inference, evaluation)
+transformer:
+  label: Transformer
+  category: topic
+  color: "#a855f7"
+  description: Attention and transformer architecture
+  parent: llm
+ml-code:
+  label: ML Code
+  category: topic
+  color: "#db2777"
+  description: Implementing ML algorithms and models in code
+ml-system-design:
+  label: ML System Design
+  category: topic
+  color: "#6366f1"
+  description: Designing end-to-end ML systems
+recommendation-systems:
+  label: Recommendation Systems
+  category: topic
+  color: "#818cf8"
 
 # --- companies ---
 google:
