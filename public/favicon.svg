@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <g transform="translate(2.5 -1)">
+    <!-- back card -->
+    <rect x="8" y="10" width="38" height="44" rx="7" fill="#a9bbff" transform="rotate(-12 27 32)"/>
+    <!-- front card -->
+    <rect x="16" y="10" width="40" height="46" rx="7" fill="#4f7cff"/>
+    <!-- question mark -->
+    <path d="M28.5 27a7.5 7.5 0 1 1 11.2 6.5c-2.6 1.5-3.7 3-3.7 5.5v1.5" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="36" cy="48" r="3.2" fill="#fff"/>
+  </g>
+</svg>

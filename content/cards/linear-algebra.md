@@ -7,7 +7,7 @@ tags: [linear-algebra]
 
 Anything before the first `##` heading is ignored by the app, so this space can hold notes.
 
-## What is the norm of a vector
+## What is the norm of a vector {#what-is-the-norm-of-a-vector}
 <!-- tags: must-know | difficulty: easy -->
 
 ### Answer

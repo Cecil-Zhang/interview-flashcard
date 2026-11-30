@@ -7,7 +7,7 @@ tags: [llm]
 
 Anything before the first `##` heading is ignored by the app, so this space can hold notes.
 
-## Why don't just use one matrix to calculate attention?
+## Why don't just use one matrix to calculate attention? {#why-don-t-just-use-one-matrix-to-calculate-attention}
 <!-- tags: transformer | difficulty: medium -->
 
 
