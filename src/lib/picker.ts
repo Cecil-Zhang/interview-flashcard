@@ -1,7 +1,8 @@
 /**
  * Chooses the next card:
  *   1. Due cards — most overdue (relative to their interval) first, boosted by tag weight.
- *   2. New cards — up to the daily new-card limit, in file order.
+ *   2. New cards — up to the daily new-card limit. Higher tag weight first, then shuffled
+ *      across all files with a seed that changes daily (same order on every device that day).
  *   3. Nothing left — null (the UI offers "practice anyway", which picks the weakest cards).
  */
 import type { Card, CardState, ReviewEntry, Tag } from './types'
@@ -39,6 +40,31 @@ export function filterCards(cards: Card[], filters: Filters, tags: Record<string
 
 function tagWeight(card: Card, tags: Record<string, Tag>): number {
   return Math.max(1, ...card.tags.map((t) => tags[t]?.weight ?? 1))
+}
+
+/** Deterministic 32-bit hash (FNV-1a + murmur3 finalizer for good mixing) used to shuffle with a seed. */
+function hash(str: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  h ^= h >>> 16
+  h = Math.imul(h, 0x85ebca6b)
+  h ^= h >>> 13
+  h = Math.imul(h, 0xc2b2ae35)
+  h ^= h >>> 16
+  return h >>> 0
+}
+
+/** Order new cards: higher tag weight first, then a shuffle seeded by the calendar day. */
+export function orderNewCards(cards: Card[], tags: Record<string, Tag>, now: number): Card[] {
+  const d = new Date(now)
+  const seed = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+  return cards
+    .map((c) => ({ c, w: tagWeight(c, tags), r: hash(`${seed}:${c.id}`) }))
+    .sort((a, b) => b.w - a.w || a.r - b.r)
+    .map((x) => x.c)
 }
 
 export function startOfDay(now: number): number {
@@ -84,7 +110,11 @@ export function buildQueue(
     .map((x) => x.c)
 
   const remainingNew = Math.max(0, newPerDay - newCardsToday(log, now))
-  const fresh = cards.filter((c) => !states.has(c.id)).slice(0, remainingNew)
+  const fresh = orderNewCards(
+    cards.filter((c) => !states.has(c.id)),
+    tags,
+    now,
+  ).slice(0, remainingNew)
   return { due, fresh }
 }
 

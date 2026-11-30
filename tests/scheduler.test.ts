@@ -108,6 +108,7 @@ describe('picker', () => {
     const q = buildQueue(cards, computeStates(log), tags, log, 2, T0)
     expect(q.due.map((c) => c.id)).toEqual(['old'])
     expect(newCardsToday(log, T0)).toBe(1)
-    expect(q.fresh.map((c) => c.id)).toEqual(['n2'])
+    expect(q.fresh).toHaveLength(1) // limit 2, one new card already seen today
+    expect(['n2', 'n3']).toContain(q.fresh[0].id)
   })
 })
