@@ -38,6 +38,15 @@ graphs:
   category: topic
   color: "#c2410c"
   parent: algorithms
+linear-algebra:
+  label: Linear Algebra
+  category: topic
+  color: "#0891b2"
+vector:
+  label: Vectors
+  category: topic
+  color: "#0e7490"
+  parent: linear-algebra
 
 # --- companies ---
 google:

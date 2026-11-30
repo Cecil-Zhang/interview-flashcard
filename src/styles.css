@@ -142,6 +142,9 @@ code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; fo
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--border); padding: 0.35rem 0.6rem; text-align: left; }
 .md img { max-width: 100%; }
+/* Long display equations scroll sideways instead of overflowing on phones. */
+.md .katex-display, .md .katex-block { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+.question .katex { font-size: 1.05em; }
 
 .card-actions { margin-top: 1.25rem; }
 .reveal { width: 100%; padding: 0.8rem; font-size: 1rem; }

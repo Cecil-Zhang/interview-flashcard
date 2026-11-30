@@ -26,6 +26,7 @@ import matter from 'gray-matter'
 import yaml from 'js-yaml'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
+import katexModule from '@vscode/markdown-it-katex'
 import type { Card, Content, Difficulty, SchedulerConfig, Tag } from '../src/lib/types.ts'
 import { DEFAULT_SCHEDULER } from '../src/lib/scheduler.ts'
 
@@ -51,6 +52,22 @@ const md: MarkdownIt = new MarkdownIt({
     return `<pre class="hljs"><code>${html}</code></pre>`
   },
 })
+// LaTeX: $inline$, $$display$$ and ```math fences, rendered to HTML at build time.
+// The package is CommonJS with `exports.default`; unwrap it under Node ESM.
+const katex = ((katexModule as unknown as { default?: typeof katexModule }).default ?? katexModule) as typeof katexModule
+md.use(katex, { enableFencedBlocks: true, throwOnError: true })
+// The plugin logs bad LaTeX and renders an error span instead of throwing; surface it as a build error.
+const KATEX_ERROR_RE = /class="katex-block katex-error"[^>]*>([^<]*)|class="katex-error"[^>]*>([^<]*)/
+
+function renderChecked(html: string, where: string): string {
+  const m = html.match(KATEX_ERROR_RE)
+  if (m) throw new ContentError(`${where}: invalid LaTeX — ${decodeEntities(m[1] ?? m[2])}`)
+  return html
+}
+
+function decodeEntities(s: string): string {
+  return s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+}
 
 export class ContentError extends Error {}
 
@@ -326,9 +343,9 @@ export function buildContentFromSources(
         id: ids[fi][ci],
         file: f.file,
         domain: f.domain,
-        titleHtml: md.renderInline(c.title),
-        questionHtml: c.question ? md.render(c.question) : '',
-        answerHtml: md.render(c.answer),
+        titleHtml: renderChecked(md.renderInline(c.title), where),
+        questionHtml: c.question ? renderChecked(md.render(c.question), where) : '',
+        answerHtml: renderChecked(md.render(c.answer), where),
         tags: cardTags,
         difficulty,
         hash: crypto.createHash('sha1').update(`${c.title}\n${c.question}\n${c.answer}`).digest('hex').slice(0, 8),

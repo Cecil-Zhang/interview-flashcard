@@ -117,3 +117,25 @@ describe('parseSchedulerConfig', () => {
     expect(() => parseSchedulerConfig('startEaze: 2')).toThrow(/unknown setting "startEaze"/)
   })
 })
+
+describe('LaTeX', () => {
+  const build = (source: string) => buildContentFromSources('', [{ file: 'm.md', source }], () => {}).cards[0]
+
+  it('renders inline, display and fenced math, including in the question heading', () => {
+    const card = build(
+      '## What is $\\det(AB)$?\n\n### Answer\nInline $a^2$ and\n\n$$\n\\det(AB) = \\det A \\det B\n$$\n\n```math\nx^\\top y\n```\n',
+    )
+    expect(card.titleHtml).toContain('class="katex"')
+    expect(card.answerHtml.match(/class="katex-display"/g)).toHaveLength(2)
+    expect(card.answerHtml).toContain('<annotation encoding="application/x-tex">a^2</annotation>')
+  })
+
+  it('leaves dollar amounts and code alone', () => {
+    const card = build('## Q\n### Answer\nIt costs $5 and $10.\n\n```sh\necho $HOME $PATH\n```\n')
+    expect(card.answerHtml).not.toContain('katex')
+  })
+
+  it('fails the build on invalid LaTeX with the card location', () => {
+    expect(() => build('\n## Q\n### Answer\n$\\frac{1}{$\n')).toThrow(/m\.md:2: invalid LaTeX/)
+  })
+})
