@@ -28,10 +28,20 @@ algorithms:
   label: Algorithms
   category: topic
   color: "#e0702b"
+fail-questions:
+  label: Failed Questions
+  category: topic
+  color: "#e5b877"
+  parent: algorithms
 arrays:
   label: Arrays
   category: topic
   color: "#d4a017"
+  parent: algorithms
+string:
+  label: String
+  category: topic
+  color: "#c8c03a"
   parent: algorithms
 graphs:
   label: Graphs

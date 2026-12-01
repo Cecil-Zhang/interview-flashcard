@@ -89,13 +89,24 @@ Ways to reduce the cost:
 MoE 是一种稀疏激活（Sparse Activation）架构：它将 Transformer 中的前馈网络（FFN）拆分为多个独立的子网络（“专家”），通过一个轻量级路由门控（Router），为每个输入的 Token 动态挑选少数几个最匹配的专家进行计算，从而实现“总参数量（知识容量）极大，但单次推理激活计算量（FLOPs）极小”的解耦。
 
 
-
 ## MoE 架构中，为什么只对 FFN 层做专家化，而很少对 Attention 层做 MoE？ {#moe-ffn-attention-moe}
 <!-- tags: llm | difficulty: medium -->
 
 ### Answer
 Attention 层的核心瓶颈在于 KV Cache 显存占用与访存带宽，而非参数计算量（FFN 占了 Transformer 约 $2/3$ 的参数和计算量）。如果对 Attention 做多专家路由，每个 Token 在不同层选择不同专家会导致 KV Cache 无法统一缓存或显存翻倍。
 
+
+## Explain positional embedding, why do we need it and what's good embeeding? {#explain-positional-embedding-why-do-we-need-it-and-what-s}
+<!-- tags: transformer, must-know | difficulty: medium -->
+
+### Answer
+Positional embedding is used to break the permutation invariance of self-attention, i.e. add positional information to tokens.
+A good positional embeeding has the following characteristics
+- Unique: Every position has unique embedding.
+- Bounded: value can't grow with position, otherwise PE will dominate the word embedding.
+- Length invariance: same position with the same embedding, irrelevant to sentence length.
+- Easy to calculate relative distance.
+- Better to propagate to unseen sentence length. 
 
 ## Compare positional encoding methods: sinusoidal, learned, RoPE and ALiBi. {#positional-encodings}
 <!-- tags: transformer, must-know | difficulty: hard -->
@@ -104,6 +115,10 @@ Attention 层的核心瓶颈在于 KV Cache 显存占用与访存带宽，而非
 Attention is permutation-invariant, so position must be injected explicitly.
 
 - **Sinusoidal (original Transformer):** fixed sine and cosine waves of different frequencies added to the token embeddings. No parameters; in principle extends to any length.
+$$
+PE_{(pos,2i)}=\sin(w_i \cdot pos),\;PE_{(pos,2i+1)}=\cos(w_i \cdot pos),\;w_i=10000^{-2i/d_{model}}
+$$
+
 - **Learned absolute:** a trainable vector per position (BERT, GPT-2). Simple, but it can't handle positions beyond those seen in training.
 - **RoPE (rotary):** rotates each pair of query and key dimensions by an angle proportional to the position, $m\theta_i$. Because rotations compose, the score $q_m^\top k_n$ depends only on the **relative** offset $m - n$. Used by most modern LLMs (Llama, Qwen, Mistral), and extendable to longer contexts by rescaling the frequencies.
 - **ALiBi:** no embeddings at all; adds a penalty proportional to the distance, $-\,s \cdot |m - n|$, directly to the attention scores, with a different slope $s$ per head. Extrapolates well to longer sequences.
