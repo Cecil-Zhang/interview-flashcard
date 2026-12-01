@@ -96,7 +96,7 @@ MoE 是一种稀疏激活（Sparse Activation）架构：它将 Transformer 中�
 Attention 层的核心瓶颈在于 KV Cache 显存占用与访存带宽，而非参数计算量（FFN 占了 Transformer 约 $2/3$ 的参数和计算量）。如果对 Attention 做多专家路由，每个 Token 在不同层选择不同专家会导致 KV Cache 无法统一缓存或显存翻倍。
 
 
-## Explain positional embedding, why do we need it and what's good embeeding? {#explain-positional-embedding-why-do-we-need-it-and-what-s}
+## Explain positional embedding, why do we need it and what characteristics a good embeeding should have? {#explain-positional-embedding-why-do-we-need-it-and-what-s}
 <!-- tags: transformer, must-know | difficulty: medium -->
 
 ### Answer
@@ -108,22 +108,43 @@ A good positional embeeding has the following characteristics
 - Easy to calculate relative distance.
 - Better to propagate to unseen sentence length. 
 
-## Compare positional encoding methods: sinusoidal, learned, RoPE and ALiBi. {#positional-encodings}
+## Why do sinusoidal PE use add instead of concat to inject positional embedding? {#why-do-sinusoidal-pe-use-add-instead-of-concat-to-inject}
+<!-- tags: transformer | difficulty: medium -->
+
+### Answer
+- 保持残差流维度 $d_{\text{model}}$ 恒定（不翻倍参数）
+- 且高维空间中位置子空间与语义子空间近似正交，线性层可轻松解耦。$\mathbf{q} = W_Q (\mathbf{e} + \mathbf{p}) = W_Q \mathbf{e} + W_Q \mathbf{p}$
+
+## Compare positional encoding methods: sinusoidal, learned, ALiBi and RoPE. {#positional-encodings}
 <!-- tags: transformer, must-know | difficulty: hard -->
 
 ### Answer
 Attention is permutation-invariant, so position must be injected explicitly.
 
-- **Sinusoidal (original Transformer):** fixed sine and cosine waves of different frequencies added to the token embeddings. No parameters; in principle extends to any length.
+- **Sinusoidal (original Transformer):** fixed sine and cosine waves of different frequencies added to the token embeddings. No parameters. Relative distance tends to be broken by the projection of $W_Q, W_K$, and weak length extrapolation capability.
 $$
 PE_{(pos,2i)}=\sin(w_i \cdot pos),\;PE_{(pos,2i+1)}=\cos(w_i \cdot pos),\;w_i=10000^{-2i/d_{model}}
 $$
 
 - **Learned absolute:** a trainable vector per position (BERT, GPT-2). Simple, but it can't handle positions beyond those seen in training.
+- **ALiBi:** no embeddings at all; adds a penalty proportional to the distance, $-\,s \cdot |m - n|$, directly to the attention scores, with a different slope $s$ per head. No parameters, and extrapolates well to longer sequences. However, it imposes a rigid assumption that attention must decay linearly with distance, which impairs the model's ability to accurately retrieve distant details (like in 'needle-in-a-haystack' tasks) over ultra-long contexts.
 - **RoPE (rotary):** rotates each pair of query and key dimensions by an angle proportional to the position, $m\theta_i$. Because rotations compose, the score $q_m^\top k_n$ depends only on the **relative** offset $m - n$. Used by most modern LLMs (Llama, Qwen, Mistral), and extendable to longer contexts by rescaling the frequencies.
-- **ALiBi:** no embeddings at all; adds a penalty proportional to the distance, $-\,s \cdot |m - n|$, directly to the attention scores, with a different slope $s$ per head. Extrapolates well to longer sequences.
 
 Trend: relative schemes (RoPE above all) won, because language depends mostly on relative distance and they extend to longer contexts more gracefully.
+
+## Does RoPE erase semantic information? {#does-rope-erase-semantic-information}
+<!-- tags: transformer | difficulty: medium -->
+
+### Answer
+RoPE rotates each query and key pair without changing its magnitude. Their content-dependent directions still affect attention scores, while $W_V$ are not rotated and carry information forward. Position modulates the query–key interaction; it does not replace token content.
+
+## How does the model distinguish semantic similarity from relative position in RoPE? {#how-does-the-model-distinguish-semantic-similarity-from}
+<!-- tags: transformer | difficulty: medium -->
+
+### Answer
+- Multiple frequency (high frequency for position, low frequency for semantic)
+- The learned ability of $W_Q, W_K$
+- Multi-Head attention specilization
 
 ## Describe the structure of a transformer block. Why use pre-norm? {#transformer-block}
 <!-- tags: transformer | difficulty: medium -->
