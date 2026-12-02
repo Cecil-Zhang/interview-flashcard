@@ -35,3 +35,67 @@ later path can be shorter. A negative edge discovered later can make a path thro
 already-finalized node cheaper, so the result can be wrong.
 
 Use **Bellman–Ford** (`O(VE)`, also detects negative cycles) or, for DAGs, a topological-order relaxation.
+
+## How to implement binary search and its variants?
+
+### Answer
+1. Set `left = 0, right = nums.length`
+2. Because we set `right = nums.length`, our search range is `[left, right)`
+3. Because our search range is `[left, right)`, we need to use `while(left < right)` to search leaving alone the most right element
+4. The return value depends on the expression of branch `if (nums[mid] == target)`
+```java
+// 1. return any index of target, -1 if absent
+int binary_search(int[] nums, int target) {
+    int left = 0, right = nums.length; 
+    while(left < right) {
+        int mid = left + (right - left) / 2;
+        if (nums[mid] < target) {
+            left = mid + 1;
+        } else if (nums[mid] > target) {
+            right = mid; 
+        } else if(nums[mid] == target) {
+            // directly return
+            return mid;
+        }
+    }
+    // directly return
+    return -1;
+}
+
+// 2. return the most left index of target
+int left_bound(int[] nums, int target) {
+    if (nums.length == 0) return -1;
+    int left = 0;
+    int right = nums.length; // Attention
+    
+    while (left < right) { // Attention
+        int mid = left + (right - left) / 2;
+        if (nums[mid] == target) {
+            right = mid; // Attention
+        } else if (nums[mid] < target) {
+            left = mid + 1;
+        } else if (nums[mid] > target) {
+            right = mid; 
+        }
+    }
+    return right;
+}
+
+// 3. return the most right index of target
+int right_bound(int[] nums, int target) {
+    if (nums.length == 0) return -1;
+    int left = 0, right = nums.length;
+    
+    while (left < right) {
+        int mid = left + (right - left) / 2;
+        if (nums[mid] == target) {
+            left = mid + 1; // Attention
+        } else if (nums[mid] < target) {
+            left = mid + 1;
+        } else if (nums[mid] > target) {
+            right = mid;
+        }
+    }
+    return left - 1; // Attention!!!
+}
+```
