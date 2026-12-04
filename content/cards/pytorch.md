@@ -6,7 +6,7 @@ tags: [pytorch]
 # PyTorch for ML Coding Interviews
 
 ## What is the difference between `view`, `reshape`, `transpose`/`permute` and `contiguous`? {#pytorch-view-vs-reshape}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 A tensor is a storage buffer plus **shape** and **strides**.
@@ -30,7 +30,7 @@ Related:
 - `flatten(start_dim=1)` is common before a linear layer.
 
 ## Explain PyTorch broadcasting rules and a classic bug they cause. {#pytorch-broadcasting}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 Shapes are compared from the **trailing** dimension backward. Two dims are compatible if they are equal, one of them is 1, or one is missing. The size-1 or missing dims are virtually expanded.
@@ -51,7 +51,7 @@ loss = ((pred - y) ** 2).mean()    # (N,1) - (N,) -> (N, N)!
 The loss is computed over all $N^2$ pairs. Training "runs" but learns garbage. Fix it with `pred.squeeze(-1)` or `y.unsqueeze(-1)`, and **assert shapes** in interviews.
 
 ## How does autograd work? Why do we call `zero_grad()`? {#pytorch-autograd-basics}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 - **Dynamic graph.** Operations on tensors with `requires_grad=True` record a graph as the code runs.
@@ -73,7 +73,7 @@ g, = torch.autograd.grad(y_new, x, create_graph=True)  # create_graph for higher
 **In-place ops** (`x += 1`, `relu_`) on tensors needed for backward raise "modified by an inplace operation" errors.
 
 ## Write a standard PyTorch training and evaluation loop. {#pytorch-training-loop}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 ```python
@@ -109,7 +109,7 @@ for epoch in range(num_epochs):
 Order to remember: **forward → loss → zero_grad → backward → (clip) → step**.
 
 ## What do `model.train()` / `model.eval()` do, and how do they differ from `torch.no_grad()` / `torch.inference_mode()`? {#pytorch-train-eval-no-grad}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 They control **different things**:
@@ -142,7 +142,7 @@ total_loss += loss.item()   # correct
 Converting to NumPy: `t.detach().cpu().numpy()`.
 
 ## How do parameters get registered in an `nn.Module`? When do you need `nn.ModuleList` and `register_buffer`? {#pytorch-module-registration}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: easy -->
 
 ### Answer
 Assigning an `nn.Parameter` or an `nn.Module` as an attribute in `__init__` registers it. It then appears in `parameters()` and `state_dict()`, and moves with `.to(device)`.
@@ -169,7 +169,7 @@ Pitfalls:
 - **Call `model(x)`, not `model.forward(x)`.** `model(x)` runs hooks.
 
 ## Write a custom `Dataset` and a `DataLoader` that pads variable-length sequences. {#pytorch-dataset-dataloader}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: easy -->
 
 ### Answer
 ```python
@@ -202,7 +202,7 @@ Key `DataLoader` arguments:
 - **`drop_last=True`** avoids a tiny last batch, which matters for BatchNorm.
 
 ## What input shapes and dtypes do `CrossEntropyLoss`, `NLLLoss`, `BCEWithLogitsLoss` and `MSELoss` expect? {#pytorch-loss-functions}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 | Loss | Input | Target |
@@ -369,7 +369,7 @@ dist.destroy_process_group()
 - **FSDP/ZeRO** also shard parameters, gradients and optimizer state for models too big for one GPU.
 
 ## Your model's loss isn't decreasing. How do you debug a PyTorch training loop? {#pytorch-debug-training}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: easy -->
 
 ### Answer
 **Sanity checks:**
@@ -394,3 +394,15 @@ dist.destroy_process_group()
 - Look for `log(0)` or division by zero; use `log_softmax` and `eps`.
 - In fp16, use a `GradScaler` or switch to bf16.
 - Use `torch.autograd.set_detect_anomaly(True)` to locate the NaN-producing op.
+
+## What's the difference between nn.Paramter and nn.Linear
+<!-- difficulty: easy -->
+
+### Answer
+| **对比维度** | **nn.Parameter** | **nn.Linear** |
+| --- | --- | --- |
+| 本质身份 | torch.Tensor 的子类（底层数据容器） | nn.Module 的子类（高层网络算子模块） |
+| 包含内容 | 仅包含一个权重张量本身（如形状为 (d_in, d_out)） | 内部包含 self.weight（本身就是一个 nn.Parameter）和可选的 self.bias（也是 nn.Parameter） |
+| 前向计算逻辑 | 无计算逻辑，必须手动写 x @ W 或 torch.matmul(x, W) | 自带前向传播（forward），直接调用 linear(x) 即可执行 xW^T + b |
+| 参数初始化 | 不会自动初始化，必须手动包裹随机张量（如 nn.Parameter(torch.randn(...))），容易因方差不当导致梯度爆炸/消失 | 自带科学初始化（默认使用 Kaiming Uniform 初始化），保证前向/反向传播方差稳定 |
+| 适用场景 | 标量缩放因子、可学习位置编码（Learned PE）、偏置项、自定义非标准矩阵运算 | 标准的线性投影、全连接层、Transformer 中的 Q, K, V, O 投影及 FFN 层 |
