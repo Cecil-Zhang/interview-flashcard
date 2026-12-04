@@ -98,6 +98,12 @@ ml-code:
   category: topic
   color: "#db2777"
   description: Implementing ML algorithms and models in code
+pytorch:
+  label: PyTorch
+  category: topic
+  color: "#ee4c2c"
+  description: PyTorch APIs, idioms and from-scratch implementations
+  parent: ml-code
 ml-system-design:
   label: ML System Design
   category: topic
