@@ -168,80 +168,244 @@ Points to mention:
 ### Answer
 ```python
 class MultiHeadAttention(nn.Module):
-    def __init__(self, d_model, n_heads, dropout=0.0):
+    def __init__(self, d_in, d_out, context_length, head_num, dropout_rate, qkv_bias=False):
         super().__init__()
-        assert d_model % n_heads == 0
-        self.h, self.d_k = n_heads, d_model // n_heads
-        self.qkv = nn.Linear(d_model, 3 * d_model)
-        self.proj = nn.Linear(d_model, d_model)
-        self.drop = nn.Dropout(dropout)
+        assert (d_out % head_num == 0), \
+            "d_out must be divisible by head_num"
+        self.d_out = d_out
+        self.head_num = head_num
+        self.head_dim = d_out // head_num
+        self.W_q = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.W_k = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.W_v = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.out_proj = nn.Linear(d_out, d_out) # Linear layer to combine head outputs
+        self.dropout = nn.Dropout(p=dropout_rate)
+        # causal mask: True above the diagonal = future positions to hide
+        self.register_buffer("mask", torch.triu(torch.ones(context_length, context_length), diagonal=1).bool())
 
-    def forward(self, x, causal=False, pad_mask=None):
-        # x (B, T, D); pad_mask (B, T) bool, True = real token
-        B, T, D = x.shape
-        q, k, v = self.qkv(x).split(D, dim=-1)
-        q, k, v = (t.view(B, T, self.h, self.d_k).transpose(1, 2) for t in (q, k, v))  # (B, h, T, d_k)
+    def forward(self, x, attention_mask=None, rope=None):
+        """
+        x:              (b, num_tokens, d_in)
+        attention_mask: (b, num_tokens), 1 = real token, 0 = pad (HF convention). None = no padding.
+        rope:           optional RotaryEmbedding applied to queries and keys. None = no RoPE.
+        """
+        b, num_tokens, d_in = x.shape
+        queries = self.W_q(x)  # (b, num_tokens, d_out)
+        keys = self.W_k(x)
+        values = self.W_v(x)
 
-        scores = q @ k.transpose(-2, -1) / math.sqrt(self.d_k)                        # (B, h, T, T)
-        if causal:
-            keep = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device))
-            scores = scores.masked_fill(~keep, float("-inf"))
-        if pad_mask is not None:
-            scores = scores.masked_fill(~pad_mask[:, None, None, :], float("-inf"))   # mask keys
+        # We implicitly split the matrix by adding a `head_num` dimension
+        # Split last dim: (b, num_tokens, d_out) -> (b, num_tokens, head_num, head_dim)
+        queries = queries.view(b, num_tokens, self.head_num, self.head_dim)
+        keys = keys.view(b, num_tokens, self.head_num, self.head_dim)
+        values = values.view(b, num_tokens, self.head_num, self.head_dim)
 
-        attn = self.drop(scores.softmax(dim=-1))
-        out = (attn @ v).transpose(1, 2).contiguous().view(B, T, D)                   # merge heads
-        return self.proj(out)
+        # Move heads before tokens so each head attends independently
+        queries = queries.transpose(1, 2) # (b, head_num, num_tokens, head_dim)
+        keys = keys.transpose(1, 2)
+        values = values.transpose(1, 2)
+
+        if rope is not None:
+            # RoPE rotates Q and K (not V) per head, so q·k depends on relative position
+            queries, keys = rope(queries), rope(keys)
+
+        attn_scores = queries @ keys.transpose(2, 3) # (b, head_num, num_tokens, num_tokens)
+
+        # Mask convention here: True = hide
+        mask = self.mask[:num_tokens, :num_tokens] # causal: (n, n), broadcasts as (1, 1, n, n)
+        if attention_mask is not None:
+            # Hide pad KEYS (columns) so no query attends to padding.
+            # (b, n) -> (b, 1, 1, n): same for every head and every query row
+            pad_mask = (attention_mask == 0)[:, None, None, :]
+            mask = mask | pad_mask # (b, 1, n, n)
+
+        # Finite min instead of -inf: a fully hidden row (e.g. a left-pad query under the
+        # causal mask) becomes uniform instead of NaN (softmax of all -inf = 0/0).
+        attn_scores = attn_scores.masked_fill(mask, torch.finfo(attn_scores.dtype).min)
+
+        attn_weights = torch.softmax(attn_scores / self.head_dim ** 0.5, dim=-1) # scale by sqrt(head_dim)
+        attn_weights = self.dropout(attn_weights)
+
+        # (b, head_num, num_tokens, head_dim) -> (b, num_tokens, head_num, head_dim)
+        context_vec = (attn_weights @ values).transpose(1, 2)
+        # transpose makes memory non-contiguous; view needs contiguous (or use .reshape)
+        context_vec = context_vec.contiguous().view(b, num_tokens, self.d_out) # (b, num_tokens, d_out)
+        context_vec = self.out_proj(context_vec) # (b, num_tokens, d_out)
+        return context_vec
 ```
 
 Talking points:
-- **Why $\sqrt{d_k}$:** it keeps the logit variance near 1, so the softmax doesn't saturate.
-- **Cost:** $O(T^2 d)$ time and $O(T^2)$ memory for the scores.
-- **Fully masked rows give NaN.** A row whose positions are all masked has softmax(all `-inf`) = NaN.
-- **In production:** `F.scaled_dot_product_attention(q, k, v, attn_mask=..., is_causal=True)` uses FlashAttention kernels.
+- **Splitting into heads is just a reshape.** `view` then `transpose(1, 2)` turns `(b, n, d_out)` into `(b, head_num, n, head_dim)`. Each head attends independently in its own `head_dim`-sized subspace, and the total cost is the same as single-head attention with width `d_out`.
+- **Why scale by $\sqrt{\text{head\_dim}}$:** with unit-variance entries, $q \cdot k$ has variance `head_dim`. Dividing brings the logits back to variance 1, so the softmax doesn't saturate and its gradients don't vanish. The scale uses `head_dim`, not `d_out`, because each dot product is taken within one head.
+- **Causal mask as a buffer.** `register_buffer` makes the `triu(..., diagonal=1)` mask move with `.to(device)` without being trained. Slicing `[:n, :n]` supports shorter inputs, but `context_length` caps the sequence length.
+- **Mask convention: `True` = hide.** `masked_fill` writes where the mask is `True`. This is the **opposite** of the boolean `attn_mask` in `F.scaled_dot_product_attention`, where `True` means *attend*, so flip it if you switch.
+- **Padding masks keys, not queries.** The pad mask is `(b, 1, 1, n)`, so it hides padding *columns* for every head and every query. Outputs at pad *query* positions are still computed but meaningless, so exclude them from the loss (`ignore_index`) or pooling.
+- **`finfo.min` instead of `-inf`.** A fully hidden row would give softmax(all `-inf`) = 0/0 = NaN, for example a left-padded query under the causal mask. With the most negative finite value, that row becomes uniform instead, and the NaN can't spread through later layers.
+- **Fusing the Q, K, V projections.** Replace the three `nn.Linear(d_in, d_out)` with one `nn.Linear(d_in, 3 * d_out)` and `split(d_out, dim=-1)`.
+  - It is **mathematically identical**: the three weight matrices are stacked into one.
+  - It is **faster**: one large GEMM instead of three small ones. That means fewer kernel launches, `x` is read from memory once, and a bigger matmul uses the GPU's tensor cores better.
+  - Most production code fuses (GPT-2's `c_attn`, PyTorch's `in_proj_weight`).
+  - **When fusion is limited:** in cross-attention Q comes from a different input than K and V, so only K and V can be fused. With GQA/MQA, K and V are narrower, so the fused output is `d_out + 2 * kv_dim`, not `3 * d_out`.
+- **`contiguous()` before `view`.** After `transpose`, memory is no longer laid out as `(b, n, d_out)`, so `view` would fail. Use `.contiguous().view(...)` or `.reshape(...)`.
+- **`out_proj` mixes the heads.** Concatenating the heads alone keeps them separate, and the final linear layer lets information combine across heads.
+- **Cost:** $O(n^2 \cdot d_\text{out})$ time and $O(b \cdot \text{head\_num} \cdot n^2)$ memory for the attention matrix.
+- **In production:** `F.scaled_dot_product_attention(q, k, v, attn_mask=..., is_causal=True)` dispatches to FlashAttention or memory-efficient kernels, which never materialize the $n \times n$ matrix.
 
-## Implement a pre-norm transformer decoder block and a tiny GPT. {#pytorch-transformer-block}
+## Implement sinusoidal positional encoding and RoPE. {#pytorch-positional-encodings}
 <!-- tags: transformer | difficulty: hard -->
 
 ### Answer
 ```python
-class Block(nn.Module):
-    def __init__(self, d, h, dropout=0.1):
+class SinusoidalPositionalEncoding(nn.Module):
+    """Fixed encodings added to token embeddings (original Transformer)."""
+    def __init__(self, context_length, emb_dim, base=10000.0):
         super().__init__()
-        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
-        self.attn = MultiHeadAttention(d, h, dropout)
-        self.mlp = nn.Sequential(
-            nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d), nn.Dropout(dropout)
-        )
+        assert emb_dim % 2 == 0
+        pos = torch.arange(context_length).float().unsqueeze(1)                 # (L, 1)
+        inv_freq = base ** (-torch.arange(0, emb_dim, 2).float() / emb_dim)     # (emb_dim/2,)
+        angles = pos * inv_freq                                                  # (L, emb_dim/2)
+        pe = torch.zeros(context_length, emb_dim)
+        pe[:, 0::2] = torch.sin(angles)                                          # even dims
+        pe[:, 1::2] = torch.cos(angles)                                          # odd dims
+        self.register_buffer("pe", pe, persistent=False)                        # not trained, not saved
 
-    def forward(self, x):
-        x = x + self.attn(self.ln1(x), causal=True)   # pre-norm residual
-        x = x + self.mlp(self.ln2(x))
-        return x
+    def forward(self, num_tokens):
+        return self.pe[:num_tokens]                                              # (n, emb_dim), broadcasts over batch
+
+
+class RotaryEmbedding(nn.Module):
+    """RoPE: rotate each (i, i + head_dim/2) pair of q and k by angle pos * theta_i."""
+    def __init__(self, head_dim, context_length, base=10000.0):
+        super().__init__()
+        assert head_dim % 2 == 0
+        inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2).float() / head_dim))   # (head_dim/2,)
+        angles = torch.outer(torch.arange(context_length).float(), inv_freq)            # (L, head_dim/2)
+        angles = torch.cat([angles, angles], dim=-1)                                     # (L, head_dim)
+        self.register_buffer("cos", angles.cos(), persistent=False)
+        self.register_buffer("sin", angles.sin(), persistent=False)
+
+    def forward(self, x):                                  # x (b, head_num, n, head_dim)
+        n = x.shape[-2]
+        cos = self.cos[:n].to(x.dtype)                     # (n, head_dim), broadcasts over b and heads
+        sin = self.sin[:n].to(x.dtype)
+        x1, x2 = x.chunk(2, dim=-1)                        # halves of head_dim
+        rotated = torch.cat([-x2, x1], dim=-1)             # "rotate half"
+        return x * cos + rotated * sin                     # [x1 cos - x2 sin, x2 cos + x1 sin]
+```
+
+Talking points:
+- **Sinusoidal.** $PE_{(p,\,2i)} = \sin(p / 10000^{2i/d})$ and $PE_{(p,\,2i+1)} = \cos(p / 10000^{2i/d})$.
+  - Each pair of dims is a clock at a different frequency, from fast (local order) to slow (coarse position).
+  - $PE_{p+k}$ is a fixed linear function (a rotation) of $PE_p$, which makes relative offsets easy to learn.
+  - It has no parameters and is **added** once to the input embeddings.
+- **RoPE** is **not added** to the input. It **rotates** $q$ and $k$ inside every attention layer, after the heads are split, so it is applied per head with `head_dim`. Because rotations compose, $\langle R_m q, R_n k \rangle = \langle q, R_{n-m} k \rangle$: the score depends only on the **relative** offset $n - m$.
+- **Why V isn't rotated.** Position only needs to affect *which* tokens are attended to, which is decided by q·k. V carries the content being mixed.
+- **"Rotate half" vs interleaved pairs.** This layout (GPT-NeoX/Llama style in Hugging Face) pairs dim $i$ with $i + d/2$. The original paper pairs $(2i, 2i+1)$. They are equivalent up to a permutation of the weights, but checkpoints must match the convention used in training.
+- **Extrapolation.** Learned embeddings can't go past `context_length` at all. Sinusoidal and RoPE are defined for any position, but quality still drops beyond the training length. RoPE is extended with position interpolation, NTK scaling or YaRN.
+- **KV cache with RoPE.** Rotate each new key at its absolute position once, before caching. Cached keys never need re-rotating.
+
+## Implement a transformer decoder block (pre- or post-norm) and a tiny GPT with learned, sinusoidal or RoPE positions. {#pytorch-transformer-block}
+<!-- tags: transformer | difficulty: hard -->
+
+### Answer
+```python
+class TransformerBlock(nn.Module):
+    def __init__(self, emb_dim, context_length, head_num, dropout_rate,
+                 qkv_bias=False, norm_first=True):
+        super().__init__()
+        self.norm_first = norm_first                        # True = pre-norm, False = post-norm
+        self.norm1 = nn.LayerNorm(emb_dim)
+        self.attn = MultiHeadAttention(
+            d_in=emb_dim, d_out=emb_dim,                    # d_out == d_in so the residual add works
+            context_length=context_length, head_num=head_num,
+            dropout_rate=dropout_rate, qkv_bias=qkv_bias,
+        )
+        self.norm2 = nn.LayerNorm(emb_dim)
+        self.ff = nn.Sequential(                            # position-wise feed-forward, 4x expansion
+            nn.Linear(emb_dim, 4 * emb_dim),
+            nn.GELU(),
+            nn.Linear(4 * emb_dim, emb_dim),
+        )
+        self.drop_resid = nn.Dropout(dropout_rate)
+
+    def forward(self, x, attention_mask=None, rope=None):  # x (b, num_tokens, emb_dim)
+        if self.norm_first:
+            # pre-norm: x + Sublayer(LayerNorm(x))
+            x = x + self.drop_resid(self.attn(self.norm1(x), attention_mask, rope))
+            x = x + self.drop_resid(self.ff(self.norm2(x)))
+        else:
+            # post-norm (original Transformer): LayerNorm(x + Sublayer(x))
+            x = self.norm1(x + self.drop_resid(self.attn(x, attention_mask, rope)))
+            x = self.norm2(x + self.drop_resid(self.ff(x)))
+        return x                                            # (b, num_tokens, emb_dim)
+
 
 class TinyGPT(nn.Module):
-    def __init__(self, vocab, d=256, h=4, n_layers=4, max_len=512):
+    def __init__(self, vocab_size, emb_dim=256, context_length=512, head_num=4,
+                 n_layers=4, dropout_rate=0.1, norm_first=True, pos_type="learned"):
         super().__init__()
-        self.tok = nn.Embedding(vocab, d)
-        self.pos = nn.Embedding(max_len, d)                # learned absolute positions
-        self.blocks = nn.ModuleList(Block(d, h) for _ in range(n_layers))
-        self.ln_f = nn.LayerNorm(d)
-        self.head = nn.Linear(d, vocab, bias=False)
-        self.head.weight = self.tok.weight                 # weight tying
+        assert pos_type in ("learned", "sinusoidal", "rope")
+        self.context_length = context_length
+        self.pos_type = pos_type
+        self.tok_emb = nn.Embedding(vocab_size, emb_dim)
 
-    def forward(self, ids, targets=None):                  # ids (B, T)
-        T = ids.shape[1]
-        x = self.tok(ids) + self.pos(torch.arange(T, device=ids.device))
-        for blk in self.blocks:
-            x = blk(x)
-        logits = self.head(self.ln_f(x))                   # (B, T, V)
+        self.pos_emb, self.rope = None, None
+        if pos_type == "learned":
+            self.pos_emb = nn.Embedding(context_length, emb_dim)               # trained, added to input
+        elif pos_type == "sinusoidal":
+            self.pos_emb = SinusoidalPositionalEncoding(context_length, emb_dim)  # fixed, added to input
+        else:
+            self.rope = RotaryEmbedding(emb_dim // head_num, context_length)   # applied inside attention
+
+        self.drop_emb = nn.Dropout(dropout_rate)
+        self.blocks = nn.ModuleList(
+            TransformerBlock(emb_dim, context_length, head_num, dropout_rate, norm_first=norm_first)
+            for _ in range(n_layers)
+        )
+        # pre-norm leaves the residual stream un-normalized, so it needs a final norm;
+        # post-norm blocks already end with LayerNorm
+        self.final_norm = nn.LayerNorm(emb_dim) if norm_first else nn.Identity()
+        self.out_head = nn.Linear(emb_dim, vocab_size, bias=False)
+        self.out_head.weight = self.tok_emb.weight          # weight tying
+
+    def forward(self, in_idx, attention_mask=None, targets=None):
+        b, num_tokens = in_idx.shape
+        assert num_tokens <= self.context_length, "sequence longer than the mask / position buffers"
+        x = self.tok_emb(in_idx)                            # (b, n, emb_dim)
+        if self.pos_type == "learned":
+            x = x + self.pos_emb(torch.arange(num_tokens, device=in_idx.device))
+        elif self.pos_type == "sinusoidal":
+            x = x + self.pos_emb(num_tokens)
+        x = self.drop_emb(x)
+
+        for block in self.blocks:
+            x = block(x, attention_mask, self.rope)         # rope is None unless pos_type == "rope"
+        logits = self.out_head(self.final_norm(x))          # (b, n, vocab_size)
+
         loss = None
-        if targets is not None:                            # targets = ids shifted left by 1
-            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+        if targets is not None:            # targets = in_idx shifted left by 1; pads set to -100
+            loss = F.cross_entropy(
+                logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-100
+            )
         return logits, loss
 ```
 
-**Pre-norm** (normalizing before each sublayer) gives a clean residual path and trains more stably than the original post-norm.
+Talking points:
+- **Pre-norm vs post-norm.**
+  - **Post-norm** (original Transformer, BERT) is `LayerNorm(x + Sublayer(x))`. Every residual path passes through a LayerNorm, so gradients to early layers are rescaled at each layer. Deep stacks need learning-rate warmup and careful init to train.
+  - **Pre-norm** (GPT-2 onward, Llama) is `x + Sublayer(LayerNorm(x))`. It leaves an identity path from input to output, so it trains stably with less warmup, but it needs a `final_norm`.
+  - The trade-off: post-norm can reach slightly better quality when it does train, while pre-norm's residual stream grows with depth.
+- **Where position enters.**
+  - **Learned** and **sinusoidal** encodings are *added* to the embeddings once at the input.
+  - **RoPE** is applied to q and k in *every* layer and leaves the residual stream position-free.
+  - One `RotaryEmbedding` is shared by all blocks, since its cos/sin tables are fixed buffers.
+- **The original Transformer** used post-norm + sinusoidal and multiplied embeddings by $\sqrt{d}$ so they weren't swamped by the encoding. Modern LLMs use pre-norm (often RMSNorm) + RoPE.
+- **Residual connections need matching widths.** `d_out` must equal `emb_dim` for `x + attn(x)` to work.
+- **Two kinds of sublayer.** Attention mixes information *across tokens*. The feed-forward network works on each position independently and holds most of the parameters: $8\,d^2$ of the block's roughly $12\,d^2$.
+- **Dropout in three places:** on embeddings, on attention weights (inside `MultiHeadAttention`), and on each sublayer's output before the residual add.
+- **Next-token loss.** `targets` are the inputs shifted left by one. Padding is set to `-100` so `ignore_index` drops those positions, including the meaningless outputs at pad queries.
+- **Weight tying.** The output head shares the token-embedding matrix. That saves `vocab_size × emb_dim` parameters and often improves perplexity.
+- **Context limit.** Here the causal-mask buffer and the position tables all cap length at `context_length`. Unlike learned embeddings, sinusoidal encodings and RoPE could be computed for longer sequences.
 
 ## Implement masked mean pooling over padded token embeddings. {#pytorch-masked-mean-pooling}
 <!-- difficulty: easy -->
