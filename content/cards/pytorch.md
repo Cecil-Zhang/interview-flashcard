@@ -395,7 +395,7 @@ dist.destroy_process_group()
 - In fp16, use a `GradScaler` or switch to bf16.
 - Use `torch.autograd.set_detect_anomaly(True)` to locate the NaN-producing op.
 
-## What's the difference between nn.Paramter and nn.Linear
+## What's the difference between nn.Paramter and nn.Linear {#what-s-the-difference-between-nn-paramter-and-nn-linear}
 <!-- difficulty: easy -->
 
 ### Answer

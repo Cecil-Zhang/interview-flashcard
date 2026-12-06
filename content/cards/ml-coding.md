@@ -6,7 +6,7 @@ tags: [ml-code]
 # ML Coding
 
 ## Implement a numerically stable softmax and log-softmax. {#pytorch-stable-softmax}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 $\mathrm{softmax}(x)_i = e^{x_i} / \sum_j e^{x_j}$ is unchanged by subtracting a constant, so subtract the max to avoid `exp` overflow:
@@ -26,7 +26,7 @@ $\log\sum_j e^{x_j} = m + \log\sum_j e^{x_j - m}$ with $m = \max_j x_j$.
 Prefer `log_softmax` over `softmax(...).log()`: the latter gives `-inf` when a probability underflows to 0.
 
 ## Implement cross-entropy loss from scratch, with `ignore_index` and label smoothing. {#pytorch-cross-entropy-scratch}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 With label smoothing $\varepsilon$, the target is $(1-\varepsilon)\,\text{one-hot} + \varepsilon / C$ uniform:
@@ -50,7 +50,7 @@ def cross_entropy(logits, target, ignore_index=-100, smoothing=0.0):
 Check it against `F.cross_entropy(logits, target, ignore_index=..., label_smoothing=...)`. At initialization, the loss should be about $\ln C$.
 
 ## Implement logistic regression from scratch in PyTorch, with and without `torch.optim`. {#pytorch-logistic-regression}
-<!-- tags: must-know | difficulty: easy -->
+<!-- difficulty: easy -->
 
 ### Answer
 ```python
@@ -101,7 +101,7 @@ class Dropout(nn.Module):
 It depends on `self.training`, which is why `model.eval()` matters.
 
 ## Implement LayerNorm. {#pytorch-layernorm-impl}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 LayerNorm normalizes over the **feature** dimension(s) of each token independently, so it doesn't depend on the batch:
@@ -581,7 +581,7 @@ sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
 - **Other ways to vary the LR:** `param_groups` can also give different LRs to different parts, e.g. a smaller LR for a pretrained backbone.
 
 ## How do you implement gradient clipping and gradient accumulation? {#pytorch-grad-clip-accumulation}
-<!-- tags: must-know | difficulty: medium -->
+<!-- difficulty: medium -->
 
 ### Answer
 ```python

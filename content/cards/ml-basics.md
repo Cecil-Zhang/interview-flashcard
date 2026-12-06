@@ -133,6 +133,13 @@ $$
 
 Adam converges fast with little tuning, and **AdamW** (decoupled weight decay) is the default for transformers. Well-tuned SGD with momentum sometimes generalizes better for vision CNNs.
 
+## Why does AdamW should come with learning rate warm-up? {#why-does-adamw-should-come-with-learning-rate-warm-up}
+<!-- difficulty: medium -->
+
+### Answer
+During the initial steps of training, AdamW's second-moment estimate ($v_t$) has high variance due to limited gradient samples, causing erratic adaptive step sizes. Linear learning rate warm-up prevents early weight divergence while $v_t$ stabilizes.
+
+
 ## What happens if the learning rate is too high or too low, and how do you schedule it? {#learning-rate}
 <!-- difficulty: easy -->
 

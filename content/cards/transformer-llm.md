@@ -190,6 +190,14 @@ Example: Llama-2-7B has 32 layers, 32 heads of size 128, in FP16. That's $2 \tim
 
 The KV cache, not the weights, often limits batch size and context length at serving time. Ways to shrink it: multi-query or grouped-query attention (fewer KV heads), KV-cache quantization, PagedAttention (no fragmentation), sliding-window attention, and evicting less important tokens.
 
+
+## Why KV Cache Works for Autoregressive Decoder-Only Models but Fails for Bidirectional Attention (e.g., BERT) {#why-kv-cache-works-for-autoregressive-decoder-only-models}
+<!-- tags: transformer, must-know | difficulty: medium -->
+
+### Answer
+KV Cache relies on historical invariance across layers. While Layer 1's $K$ and $V$ depend solely on raw input token embeddings, from Layer 2 onward, every layer's $K$ and $V$ are projected from the contextualized hidden states output by the previous layer. In bidirectional attention, appending a new token alters the contextual representations of all preceding tokens in shallow layers, causing a cascading invalidation of all deeper $K$ and $V$ tensors.
+
+
 ## What are multi-query attention (MQA) and grouped-query attention (GQA)? {#mqa-gqa}
 <!-- tags: transformer | difficulty: medium -->
 
