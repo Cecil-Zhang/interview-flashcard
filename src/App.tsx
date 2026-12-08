@@ -11,12 +11,16 @@ import { FilterSheet, countActive } from './components/FilterSheet'
 import { StatsView } from './components/StatsView'
 import { SettingsView } from './components/SettingsView'
 import { SyncIndicator } from './components/SyncIndicator'
-import { CardsIcon, ChartIcon, CheckCircleIcon, FilterIcon, GearIcon } from './components/Icons'
+import { SearchView } from './components/SearchView'
+import { buildIndex } from './lib/search'
+import type { SearchDoc } from './lib/search'
+import { CardsIcon, ChartIcon, CheckCircleIcon, FilterIcon, GearIcon, SearchIcon } from './components/Icons'
 
-type View = 'study' | 'stats' | 'settings'
+type View = 'study' | 'search' | 'stats' | 'settings'
 
 const VIEWS: Array<{ id: View; title: string; Icon: typeof CardsIcon }> = [
   { id: 'study', title: 'Study', Icon: CardsIcon },
+  { id: 'search', title: 'Search', Icon: SearchIcon },
   { id: 'stats', title: 'Stats', Icon: ChartIcon },
   { id: 'settings', title: 'Settings', Icon: GearIcon },
 ]
@@ -31,6 +35,8 @@ export default function App() {
   const [revealed, setRevealed] = useState(false)
   const [practice, setPractice] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchSelected, setSearchSelected] = useState<string | null>(null)
 
   const setLog = useCallback((fn: (cur: ReviewEntry[]) => ReviewEntry[]) => {
     setLogState((cur) => {
@@ -55,6 +61,10 @@ export default function App() {
     const id = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(id)
   }, [])
+
+  // Built on first visit to Search (HTML → text for every card), then cached. Content is static per build.
+  const searchIndex = useRef<SearchDoc[] | null>(null)
+  if (view === 'search') searchIndex.current ??= buildIndex(cards, tags)
 
   const states = useMemo(() => computeStates(log, scheduler), [log, scheduler])
   const filtered = useMemo(() => filterCards(cards, settings.filters, tags), [cards, settings.filters, tags])
@@ -104,10 +114,27 @@ export default function App() {
   }, [filtered, states, now])
 
   const activeFilters = countActive(settings.filters)
-  const go = (v: View) => {
+  const go = useCallback((v: View) => {
+    // Tapping Search again while a card is open goes back to the results.
+    if (v === 'search') setSearchSelected((sel) => (view === 'search' ? null : sel))
     setView(v)
     window.scrollTo({ top: 0 })
-  }
+  }, [view])
+
+  // "/" jumps to Search from anywhere (unless typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (document.querySelector('.sheet')) return
+      e.preventDefault()
+      setSearchSelected(null)
+      setView('search')
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.searchbar input')?.focus())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const closeFilters = useCallback(() => setFiltersOpen(false), [])
 
   return (
@@ -210,6 +237,18 @@ export default function App() {
               </div>
             )}
           </>
+        )}
+        {view === 'search' && (
+          <SearchView
+            index={searchIndex.current ?? []}
+            tags={tags}
+            states={states}
+            now={now}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            selectedId={searchSelected}
+            onSelect={setSearchSelected}
+          />
         )}
         {view === 'stats' && <StatsView cards={cards} tags={tags} states={states} log={log} now={now} />}
         {view === 'settings' && (

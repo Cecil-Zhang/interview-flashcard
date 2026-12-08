@@ -103,3 +103,22 @@ export const PlusIcon = (p: P) => (
     <path d="M12 6v12M6 12h12" />
   </svg>
 )
+
+export const SearchIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.5 15.5 5 5" />
+  </svg>
+)
+
+export const ChevronLeftIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m15 5-7 7 7 7" />
+  </svg>
+)
+
+export const ChevronRightIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m9 5 7 7-7 7" />
+  </svg>
+)

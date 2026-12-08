@@ -671,3 +671,80 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ==========================================================================
+   Search
+   ========================================================================== */
+.searchbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 8px 0 10px;
+  margin: 0 0 18px;
+  border-radius: 11px;
+  background: var(--fill);
+}
+.searchbar-icon { width: 18px; height: 18px; color: var(--label-2); flex: none; stroke-width: 2.2; }
+.searchbar input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 17px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.searchbar input::placeholder { color: var(--label-2); }
+.searchbar input::-webkit-search-cancel-button { display: none; }
+.searchbar-clear {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--label-3);
+  color: var(--surface);
+}
+.searchbar-clear svg { width: 12px; height: 12px; stroke-width: 3; }
+
+.search-hint { margin: 4px 16px; font-size: 15px; line-height: 1.45; color: var(--label-2); }
+
+.row-result { color: inherit; transition: background 0.15s; }
+.row-result:hover { background: var(--fill); }
+.row-result:active { background: var(--fill-2); }
+.row-result-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.row-result-title { font-weight: 600; line-height: 1.3; }
+.row-result-snippet {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--label-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.row-result-snippet mark,
+.row-result mark {
+  background: color-mix(in srgb, var(--orange) 28%, transparent);
+  color: var(--label);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.row-chevron { width: 16px; height: 16px; flex: none; color: var(--label-3); stroke-width: 2.4; }
+
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 12px -6px;
+  padding: 4px 6px;
+  font-size: 17px;
+  color: var(--tint);
+}
+.back-button svg { width: 22px; height: 22px; stroke-width: 2.4; }
