@@ -25,6 +25,7 @@ Compare with `hash(key) % N`, where changing `N` remaps almost every key.
 <!-- tags: distributed, google | difficulty: easy -->
 
 ### Answer
+A distributed data store can guarantee at most two of three properties—Consistency, Availability, and Partition Tolerance—at the same time
 During a **network partition**, a distributed system must choose between:
 
 | Choice | Behaviour | Examples |

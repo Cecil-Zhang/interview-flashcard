@@ -183,11 +183,13 @@ class MultiHeadAttention(nn.Module):
         # causal mask: True above the diagonal = future positions to hide
         self.register_buffer("mask", torch.triu(torch.ones(context_length, context_length), diagonal=1).bool())
 
-    def forward(self, x, attention_mask=None, rope=None):
+    def forward(self, x, attention_mask=None, rope=None, causal=True):
         """
         x:              (b, num_tokens, d_in)
         attention_mask: (b, num_tokens), 1 = real token, 0 = pad (HF convention). None = no padding.
         rope:           optional RotaryEmbedding applied to queries and keys. None = no RoPE.
+        causal:         True = decoder (each token sees only itself and the past);
+                        False = encoder (bidirectional, every token sees every token).
         """
         b, num_tokens, d_in = x.shape
         queries = self.W_q(x)  # (b, num_tokens, d_out)
@@ -212,7 +214,10 @@ class MultiHeadAttention(nn.Module):
         attn_scores = queries @ keys.transpose(2, 3) # (b, head_num, num_tokens, num_tokens)
 
         # Mask convention here: True = hide
-        mask = self.mask[:num_tokens, :num_tokens] # causal: (n, n), broadcasts as (1, 1, n, n)
+        if causal:
+            mask = self.mask[:num_tokens, :num_tokens] # (n, n), broadcasts as (1, 1, n, n)
+        else:
+            mask = torch.zeros(num_tokens, num_tokens, dtype=torch.bool, device=x.device) # hide nothing
         if attention_mask is not None:
             # Hide pad KEYS (columns) so no query attends to padding.
             # (b, n) -> (b, 1, 1, n): same for every head and every query row
@@ -237,7 +242,12 @@ class MultiHeadAttention(nn.Module):
 Talking points:
 - **Splitting into heads is just a reshape.** `view` then `transpose(1, 2)` turns `(b, n, d_out)` into `(b, head_num, n, head_dim)`. Each head attends independently in its own `head_dim`-sized subspace, and the total cost is the same as single-head attention with width `d_out`.
 - **Why scale by $\sqrt{\text{head\_dim}}$:** with unit-variance entries, $q \cdot k$ has variance `head_dim`. Dividing brings the logits back to variance 1, so the softmax doesn't saturate and its gradients don't vanish. The scale uses `head_dim`, not `d_out`, because each dot product is taken within one head.
-- **Causal mask as a buffer.** `register_buffer` makes the `triu(..., diagonal=1)` mask move with `.to(device)` without being trained. Slicing `[:n, :n]` supports shorter inputs, but `context_length` caps the sequence length.
+- **Causal (decoder) vs bidirectional (encoder) attention.**
+  - **`causal=True`** (GPT, Llama): token $i$ attends only to positions $\le i$. This is required for next-token training, because with teacher forcing the whole sequence is fed at once and the model must not see the token it predicts. It also enables the KV cache: past keys and values never change when a new token arrives.
+  - **`causal=False`** (BERT, ViT, the original Transformer's encoder): every token sees full left and right context, which gives better representations for classification, retrieval embeddings, and masked-LM (MLM) pre-training. But it can't generate autoregressively, and the whole sequence must be recomputed whenever it changes.
+  - **Padding is masked in both modes.** The pad mask is independent of the causal flag.
+  - **Related variants:** cross-attention in encoder–decoder models (Q from the decoder, K/V from the encoder, not causal) and prefix-LM (bidirectional over the prompt, causal over the generated part).
+- **Causal mask as a buffer.** `register_buffer` makes the `triu(..., diagonal=1)` mask move with `.to(device)` without being trained. Slicing `[:n, :n]` supports shorter inputs, but `context_length` caps the sequence length in causal mode. The bidirectional mask is built on the fly, so it has no such cap.
 - **Mask convention: `True` = hide.** `masked_fill` writes where the mask is `True`. This is the **opposite** of the boolean `attn_mask` in `F.scaled_dot_product_attention`, where `True` means *attend*, so flip it if you switch.
 - **Padding masks keys, not queries.** The pad mask is `(b, 1, 1, n)`, so it hides padding *columns* for every head and every query. Outputs at pad *query* positions are still computed but meaningless, so exclude them from the loss (`ignore_index`) or pooling.
 - **`finfo.min` instead of `-inf`.** A fully hidden row would give softmax(all `-inf`) = 0/0 = NaN, for example a left-padded query under the causal mask. With the most negative finite value, that row becomes uniform instead, and the NaN can't spread through later layers.
@@ -460,33 +470,88 @@ class CNN(nn.Module):                          # input (B, 1, 28, 28)
 
 PyTorch image layout is **NCHW**. `nn.AdaptiveAvgPool2d(1)` makes the head independent of input size.
 
-## Implement k-means in PyTorch, vectorized. {#pytorch-kmeans}
+## Implement k-means in NumPy, vectorized. {#pytorch-kmeans}
 <!-- tags: must-know, ml-basics | difficulty: medium -->
 
 ### Answer
 ```python
-def kmeans(x, k, iters=100, tol=1e-6):
-    # x (N, D) float
-    N = x.shape[0]
-    c = x[torch.randperm(N)[:k]].clone()                 # init: random points (k-means++ is better)
-    for _ in range(iters):
-        assign = torch.cdist(x, c).argmin(dim=1)         # (N,) nearest centroid
-        counts = torch.bincount(assign, minlength=k)     # (k,)
-        sums = torch.zeros_like(c).index_add_(0, assign, x)
-        new_c = sums / counts.clamp(min=1).unsqueeze(1)
-        new_c[counts == 0] = c[counts == 0]              # keep empty clusters where they were
-        if (new_c - c).norm() < tol:
-            c = new_c
-            break
-        c = new_c
-    return c, assign
+import numpy as np
+
+
+class KMeans:
+
+  def __init__(
+      self,
+      n_clusters: int = 3,
+      max_iters: int = 100,
+      tol: float = 1e-4,
+      random_state: int = 42,
+  ):
+    self.n_clusters = n_clusters
+    self.max_iters = max_iters
+    self.tol = tol
+    self.random_state = random_state
+    self.centroids = None
+
+  def _compute_distances_sq(self, X: np.ndarray) -> np.ndarray:
+    """利用 ||x - c||^2 = ||x||^2 + ||c||^2 - 2 x @ c.T 计算平方欧氏距离
+
+    X: (N, D), self.centroids: (K, D) -> 返回: (N, K)
+    """
+    X_sq = np.sum(X**2, axis=1, keepdims=True)  # (N, 1)
+    C_sq = np.sum(self.centroids**2, axis=1, keepdims=True).T  # (1, K)
+    dists_sq = X_sq + C_sq - 2.0 * (X @ self.centroids.T)  # (N, K)
+    return np.maximum(dists_sq, 0.0)  # 防止浮点误差出现微弱负数
+
+  def fit(self, X: np.ndarray):
+    N, D = X.shape
+    rng = np.random.default_rng(self.random_state)
+
+    # 1. 随机无放回抽取 K 个样本作为初始质心
+    init_indices = rng.choice(N, size=self.n_clusters, replace=False)
+    self.centroids = X[init_indices].copy()  # (K, D)
+
+    for _ in range(self.max_iters):
+      # 2. E-Step: 计算距离并分配最近簇标签
+      dists_sq = self._compute_distances_sq(X)  # (N, K)
+      labels = np.argmin(dists_sq, axis=1)  # (N,)
+
+      # 3. M-Step: 根据分配结果更新质心
+      new_centroids = np.zeros_like(self.centroids)
+      for k in range(self.n_clusters):
+        cluster_points = X[labels == k]
+        if len(cluster_points) > 0:
+          new_centroids[k] = cluster_points.mean(axis=0)
+        else:
+          # 【高频边界防护】空簇处理：如果某质心没有分到任何点，随机重新采样一个样本点
+          new_centroids[k] = X[rng.integers(0, N)]
+
+      # 4. 检查收敛：计算所有质心移动的最大距离（或 Frobenius 范数）
+      shift = np.linalg.norm(new_centroids - self.centroids)
+      self.centroids = new_centroids
+      if shift < self.tol:
+        break
+
+    return self
+
+  def predict(self, X: np.ndarray) -> np.ndarray:
+    dists_sq = self._compute_distances_sq(X)
+    return np.argmin(dists_sq, axis=1)
 ```
 
-Without `cdist`, the squared distance is $\|x\|^2 - 2x c^\top + \|c\|^2$:
-
-`(x**2).sum(1, keepdim=True) - 2 * x @ c.T + (c**2).sum(1)`
-
-Complexity is $O(N k D)$ per iteration. The objective (inertia) never increases, but k-means only converges to a local optimum, so run several restarts.
+Talking points:
+- **The algorithm (Lloyd's):** alternate an **assignment** step (each point goes to its nearest centroid) and an **update** step (each centroid moves to the mean of its points). Neither step can increase inertia (the sum of squared distances to the assigned centroids), so it converges, but only to a **local** optimum. Run several seeds and keep the lowest inertia.
+- **Vectorization.**
+  - The distance expansion builds an `(N, k)` matrix with a single matmul. Broadcasting `x[:, None, :] - c[None, :, :]` would allocate `(N, k, D)` instead.
+  - `np.add.at` (or `np.bincount(assign, weights=x[:, j])` per dimension) sums points per cluster without a Python loop. Plain `sums[assign] += x` is **wrong**: with repeated indices, only the last write counts.
+- **k-means++ init** spreads the initial centroids out. It gives an $O(\log k)$-competitive expected result and usually converges faster than random init.
+- **Edge cases:**
+  - Empty clusters: keep the old centroid, or re-seed at the farthest point.
+  - $k > N$.
+  - Duplicate points: k-means++ can give `d2.sum() == 0`.
+- **Complexity:** $O(N k D)$ per iteration, with memory $O(Nk)$ for the distances.
+- **Choosing k:** the elbow method on inertia, or silhouette score.
+- **Limitations:** it assumes spherical, similarly sized clusters, uses Euclidean distance (so standardize features first), and is sensitive to outliers. For large $N$, use mini-batch k-means.
 
 ## Implement temperature, top-k and top-p (nucleus) sampling for next-token generation. {#pytorch-sampling}
 <!-- tags: llm | difficulty: medium -->
