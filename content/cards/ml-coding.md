@@ -540,18 +540,33 @@ class KMeans:
 ```
 
 Talking points:
-- **The algorithm (Lloyd's):** alternate an **assignment** step (each point goes to its nearest centroid) and an **update** step (each centroid moves to the mean of its points). Neither step can increase inertia (the sum of squared distances to the assigned centroids), so it converges, but only to a **local** optimum. Run several seeds and keep the lowest inertia.
-- **Vectorization.**
-  - The distance expansion builds an `(N, k)` matrix with a single matmul. Broadcasting `x[:, None, :] - c[None, :, :]` would allocate `(N, k, D)` instead.
-  - `np.add.at` (or `np.bincount(assign, weights=x[:, j])` per dimension) sums points per cluster without a Python loop. Plain `sums[assign] += x` is **wrong**: with repeated indices, only the last write counts.
-- **k-means++ init** spreads the initial centroids out. It gives an $O(\log k)$-competitive expected result and usually converges faster than random init.
-- **Edge cases:**
-  - Empty clusters: keep the old centroid, or re-seed at the farthest point.
-  - $k > N$.
-  - Duplicate points: k-means++ can give `d2.sum() == 0`.
-- **Complexity:** $O(N k D)$ per iteration, with memory $O(Nk)$ for the distances.
-- **Choosing k:** the elbow method on inertia, or silhouette score.
-- **Limitations:** it assumes spherical, similarly sized clusters, uses Euclidean distance (so standardize features first), and is sensitive to outliers. For large $N$, use mini-batch k-means.
+- **Lloyd's algorithm as hard EM.**
+  - **E-step:** assign each point to its nearest centroid.
+  - **M-step:** move each centroid to the mean of its points. The mean is the point minimizing the sum of squared distances.
+  - **Convergence:** neither step can increase inertia ($\sum_i \lVert x_i - c_{z_i} \rVert^2$), and there are finitely many assignments, so it converges, but only to a **local** optimum.
+  - **Link to GMMs:** k-means is the limit of a Gaussian mixture with shared spherical variance going to 0, where the soft assignments become hard.
+- **Distance trick** (`_compute_distances_sq`): $\lVert x - c \rVert^2 = \lVert x \rVert^2 + \lVert c \rVert^2 - 2\,x \cdot c$ gives the `(N, K)` matrix from one matmul. Naive broadcasting `X[:, None, :] - C[None, :, :]` would allocate `(N, K, D)`. `np.maximum(..., 0)` clips tiny negatives from floating-point cancellation, and squared distances are enough for `argmin`, so no `sqrt` is needed.
+- **M-step loop over K.** Each `X[labels == k]` scans all N labels, so the step costs $O(NKD)$, the same order as the E-step. Looping in Python is fine because K is small.
+  - **Fully vectorized alternative:** `sums = np.zeros((K, D)); np.add.at(sums, labels, X); counts = np.bincount(labels, minlength=K)`.
+  - **Classic bug:** `sums[labels] += X`. With repeated indices, only the last write per cluster survives.
+- **Initialization.** Random init uses `replace=False`, so it never picks the same sample twice, but it can still put two centroids in one true cluster.
+  - **k-means++:** pick the first center at random, then sample each next one with probability $\propto D(x)^2$, the squared distance to the nearest chosen center. It's $O(\log K)$-competitive in expectation and converges faster.
+  - **Restarts (`n_init`):** fit with several seeds and keep the run with the lowest inertia.
+- **Empty clusters.** Re-seeding at a random sample works and keeps inertia non-increasing. A stronger choice is the point **farthest** from its centroid (`dists_sq[np.arange(N), labels].argmax()`), which splits the worst-fit region.
+- **Convergence check.** `shift` is the Frobenius norm of all centroid moves, so the code doesn't quite match its comment, which mentions the maximum single-centroid move (`np.linalg.norm(diff, axis=1).max()`).
+  - **`tol` is absolute, so it depends on feature scale.** scikit-learn scales it by the data's variance.
+  - **Alternative stop condition:** stop when `labels` stop changing.
+  - **`max_iters` caps the cost** if the loop oscillates numerically.
+- **API gaps worth mentioning:**
+  - `fit` doesn't store `labels_` or `inertia_`; add them by computing one final assignment after the loop.
+  - `predict` before `fit` fails, because `centroids` is `None`.
+  - `rng.choice` raises an error if `n_clusters > N`, so validate the input.
+- **Complexity:** $O(NKD)$ time per iteration, and $O(NK)$ memory for the distance matrix. For very large N, process the data in chunks, or use **mini-batch k-means**.
+- **Choosing K:** the elbow in inertia vs K, the silhouette score, or the gap statistic. Inertia always falls as K grows, so it can't be minimized directly.
+- **Limitations:**
+  - It assumes convex, roughly spherical, similarly sized clusters. Use GMM, DBSCAN or spectral clustering otherwise.
+  - Euclidean distance makes it **scale-sensitive**, so standardize features first.
+  - Means are pulled by outliers; k-medoids is more robust.
 
 ## Implement temperature, top-k and top-p (nucleus) sampling for next-token generation. {#pytorch-sampling}
 <!-- tags: llm | difficulty: medium -->
