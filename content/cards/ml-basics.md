@@ -168,6 +168,13 @@ Why not MSE:
 2. **Gradients:** the log-loss gradient is simply $(p - y)\,x$. With MSE the gradient carries an extra $\sigma'(z)$ factor that vanishes when the model is confidently wrong, so learning stalls exactly when it should be fastest.
 3. **Probabilistic meaning:** it is the maximum-likelihood estimate, so outputs are calibrated probabilities.
 
+
+## During model calibration, why should we do it on validation set instead of training set?
+<!-- difficulty: easy -->
+
+### Answer
+Because the model already overfitted on the training set. If we fit Temperature Scaling or Isotonic Regression on training set, the calibrator will find the model not overconfidence due to small loss.
+
 ## What are the assumptions of linear regression? {#linear-regression-assumptions}
 <!-- difficulty: easy -->
 

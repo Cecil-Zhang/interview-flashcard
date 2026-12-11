@@ -53,6 +53,47 @@ $$
 
 **Tradeoff:** the towers can't interact until the final dot product, so cross features between user and item are impossible. That is exactly why retrieval is followed by a heavier ranking model.
 
+## What are user–item cross features in a recommender? Why can't a two-tower model use them, and where do they go instead? {#user-item-cross-features}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Cross features** depend on a specific *(user, item)* pair, not on either side alone. They are often the strongest signals in ranking:
+- **Affinity counts:** the user's CTR or watch time on this item's category, creator or brand over the last 7/30 days.
+- **Direct history:** has the user already seen, clicked or bought this item? How long since they last interacted with this creator?
+- **Context match:** user–item geographic distance; item price vs the user's usual price range; item language vs the user's language.
+- **Similarity:** cosine similarity between the item and the user's recent items, or text match between query and item.
+
+**Why a two-tower model can't use them.** The score must factorize:
+
+$$
+s(u, i) = f_\theta(u)^\top g_\phi(i)
+$$
+
+- **Item embeddings are computed offline** with no knowledge of the user, then indexed for ANN. A feature like "user's CTR on this creator" is unknown to the item tower, which has no user, and to the user tower, which has no item.
+- **Putting it in would break retrieval.** It would make the score a general function $h(u, i)$, which means running the model on every item in the catalog per request. That's $O(N)$ full forward passes instead of a sub-linear ANN lookup.
+- **All user–item interaction is squeezed into one dot product at the end** ("late interaction"). This makes two-tower models good at recall but weaker at fine-grained precision.
+
+**Where they go: the ranking stage.** It scores only hundreds to thousands of candidates, so a full $h(u, i, \text{context})$ is affordable.
+- **Explicit crosses:** hand-built features, or hashed ID crosses (`user_country × item_category`), fed to logistic regression, GBDTs, or the *wide* part of Wide&Deep.
+- **Learned crosses:**
+  - **FM:** $\sum_{j<k} \langle v_j, v_k \rangle x_j x_k$, i.e. pairwise interactions through embeddings, which generalize to pairs never seen together.
+  - **DeepFM.**
+  - **DCN-v2:** $x_{l+1} = x_0 \odot (W x_l + b) + x_l$, which gives explicit higher-order crosses.
+  - **Interaction layers** such as DLRM's or AutoInt's.
+- **Target attention (DIN, DIEN):** the candidate item attends over the user's behavior sequence, $\text{interest} = \sum_j a(e_j, e_{\text{item}})\, e_j$, so the user representation depends on the item. This is a learned cross and impossible in two towers.
+
+**Bringing some cross signal into retrieval anyway:**
+- **Enrich each tower** with features that need only its own side: user history aggregates (top categories, recent item IDs) in the user tower; item popularity and CTR in the item tower.
+- **Multiple user vectors** (MIND, multi-interest) or multi-vector late interaction (ColBERT-style MaxSim). Several dot products instead of one, and still ANN-friendly.
+- **Distillation:** train the two-tower model to mimic the ranker's scores, so it absorbs some cross knowledge.
+- **A pre-ranking stage** (a lightweight cross model, e.g. COLD) between retrieval and ranking, so tens of thousands of candidates get some interaction signal cheaply.
+
+**Engineering concerns:**
+- **Serving cost:** cross features are looked up at request time per candidate, keyed by (user, creator), (user, category) and so on. Cost scales with the number of candidates, so cache and batch lookups.
+- **Cardinality:** use hashing and frequency thresholds.
+- **Training–serving consistency:** compute counts **point-in-time** in training. Otherwise the feature leaks the label, e.g. "user clicked this item" counted after the impression.
+- **Cold start:** new pairs have no history, so back off to coarser crosses (user × category instead of user × item) or to the item's prior.
+
 ## How do you handle the cold-start problem? {#cold-start}
 <!-- tags: recommendation-systems | difficulty: medium -->
 
@@ -241,6 +282,53 @@ Exact k-NN over $N$ vectors costs $O(Nd)$ per query, which is too slow for milli
 - **LSH:** random hashing so similar vectors collide. Simple, but usually beaten by the methods above.
 
 Libraries: FAISS, ScaNN, Annoy, and vector databases. Evaluate **recall@k against exact search** together with latency and memory, and re-rank the ANN candidates with exact scores if needed.
+
+## Why do retrieval systems use approximate nearest neighbor (ANN) search instead of exact k-NN, and where does it sit in the system? {#ann-why-and-where}
+<!-- tags: recommendation-systems, must-know | difficulty: easy -->
+
+### Answer
+**Why:** exact k-NN compares the query with every vector, O(N·d). With 100M items × 128 dims that is ~10¹⁰ multiply-adds per request, far too slow for a few-millisecond budget. ANN gives up a little recall for **orders-of-magnitude** lower latency.
+
+**Where it sits:**
+- **Candidate retrieval** in recommendation, search and ads: item embeddings (from a two-tower model) are computed **offline** and indexed; at request time only the user/query embedding is computed **online**, and ANN returns the top few hundred to few thousand candidates for ranking.
+- **Similarity search:** similar items or listings, visual search, near-duplicate detection.
+- **RAG:** retrieving document chunks by embedding.
+
+**When not to bother:** for tens or hundreds of thousands of vectors, exact (brute-force, GPU-batched) search is often fast enough. Don't over-engineer.
+
+## What are the tradeoffs in an ANN index, and how do you measure its quality? {#ann-tradeoffs}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+Four quantities trade off against each other: **recall**, **query latency (and QPS)**, **memory**, and **build/update time**.
+
+**Quality metric:** **recall@k against exact search**, the overlap between ANN's top-k and brute-force top-k, measured on a sample of queries. Production systems typically target roughly 90–99%, chosen together with a latency (p99) and memory budget.
+
+**Knobs:**
+- **IVF:** `nprobe` (clusters searched). Higher means more recall, more latency.
+- **HNSW:** `efSearch` (search beam width) trades recall for latency; `M` (links per node) and `efConstruction` trade memory and build time for graph quality.
+- **PQ:** bytes per vector. Fewer bytes means less memory but less accurate distances; re-ranking the candidates with exact scores recovers much of the loss.
+
+Also note that ANN recall is only part of retrieval quality: a perfect index over poor embeddings still retrieves poor candidates. Track end-to-end recall of relevant items too.
+
+## When would you choose HNSW, IVF-PQ or brute-force search? Give a rough memory estimate. {#ann-index-choice}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**One-line principles:**
+- **HNSW:** a multi-layer proximity graph; search starts at a sparse top layer and walks greedily toward the query, refining in denser layers.
+- **IVF-PQ:** k-means partitions the space so only the nearest `nprobe` clusters are searched (IVF), and each vector is compressed into a few bytes of codebook indices (PQ) with distances computed from lookup tables.
+
+**Choosing:**
+- **Brute force:** small corpus (up to ~10⁵–10⁶ on GPU) or when exact results are needed.
+- **HNSW:** memory is available and you want the best recall/latency tradeoff; supports incremental inserts. Downsides: large memory (raw vectors + graph), deletions are awkward.
+- **IVF-PQ:** very large corpora (hundreds of millions to billions) or tight memory; lower recall, so often add an exact re-rank of the candidates.
+- Too big for RAM: disk-based indexes (e.g. DiskANN), or shard across machines.
+
+**Back-of-envelope (100M items, 128-dim float32):**
+- Raw vectors: 100M × 512 B ≈ **51 GB**.
+- HNSW with M = 32: the base layer adds ~2M × 4 B = 256 B of links per vector, so ≈ **75–80 GB** in total; shard it or use large-memory machines.
+- PQ at 32 B per vector: ≈ **3.2 GB** (plus IDs); fits on one machine.
 
 ## How do you choose negative examples when training a retrieval model? {#negative-sampling}
 <!-- tags: recommendation-systems | difficulty: medium -->
