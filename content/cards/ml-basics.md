@@ -169,7 +169,7 @@ Why not MSE:
 3. **Probabilistic meaning:** it is the maximum-likelihood estimate, so outputs are calibrated probabilities.
 
 
-## During model calibration, why should we do it on validation set instead of training set?
+## During model calibration, why should we do it on validation set instead of training set? {#during-model-calibration-why-should-we-do-it-on-validation}
 <!-- difficulty: easy -->
 
 ### Answer

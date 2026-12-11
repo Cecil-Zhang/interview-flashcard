@@ -63,7 +63,25 @@ public class Codec {
     }
 }
 
-// Your Codec object will be instantiated and called as such:
-// Codec codec = new Codec();
-// codec.decode(codec.encode(strs));
+```
+
+## Given a K-D array and an array with the size of each dimension `dimensions`, calculate the sum of all elements with only access to `array.get(indices)`. {#given-a-k-d-array-and-an-array-with-the-size-of-each}
+<!-- tags: dfs | difficulty: medium -->
+
+### Answer
+```python
+def total_sum(array, dimensions):
+    k = len(dimensions)
+    idx = [0] * k
+
+    def dfs(d):
+        if d == k:                     # 所有维度都定好了
+            return array.get(idx)      # 如果 get 会保存这个 list，要传 idx[:]
+        s = 0
+        for i in range(dimensions[d]):
+            idx[d] = i
+            s += dfs(d + 1)
+        return s
+
+    return dfs(0)
 ```
