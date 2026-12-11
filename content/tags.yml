@@ -113,6 +113,11 @@ recommendation-systems:
   label: Recommendation Systems
   category: topic
   color: "#818cf8"
+behavioral:
+  label: Behavioral
+  category: topic
+  color: "#0d9488"
+  description: Behavioral and leadership questions (STAR stories)
 
 # --- companies ---
 google:
