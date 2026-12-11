@@ -369,3 +369,48 @@ Large LLM training combines these as **3D parallelism** (data × tensor × pipel
 - Monitor label completeness so recent data isn't mistaken for a drop in performance.
 
 Also join labels to the features **as they were at impression time** (point-in-time), never to current features.
+
+## Why do ranking systems in search, ads and recommendation use multi-task learning? {#mtl-why}
+<!-- tags: recommendation-systems, must-know | difficulty: easy -->
+
+### Answer
+One model predicts several objectives at once (e.g. P(click), expected watch time, P(like), P(skip)) with a shared bottom and one tower per task.
+1. **A single objective gets gamed:** optimizing clicks rewards clickbait; optimizing watch time favors long videos. The real goal (satisfaction, retention) is a mix of signals.
+2. **Sparse tasks borrow strength:** likes, shares and purchases are rare; sharing representations with dense tasks such as clicks helps them learn.
+3. **Cheaper to serve and maintain:** one forward pass and one feature pipeline instead of N separate models.
+
+## Compare shared-bottom multi-task models with MMoE. What problem does MMoE solve? {#mtl-shared-bottom-vs-mmoe}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+- **Shared-bottom:** all tasks share the lower layers, each with its own tower on top. Simple and efficient, the baseline. But when tasks are weakly related or conflict, they hurt each other: **negative transfer**, or the "seesaw" effect where one task improves and another degrades.
+- **MMoE (Multi-gate Mixture-of-Experts, Google, KDD 2018):** the shared bottom is replaced by several parallel **experts**, and **each task has its own softmax gate** that weights the experts. Related tasks can share experts and conflicting tasks can rely on different ones; the model learns the split. Used in YouTube's "Recommending What Video to Watch Next" (2019).
+- **PLE (Tencent, RecSys 2020):** extends MMoE with explicit shared and task-specific experts stacked in layers, further reducing the seesaw effect.
+
+Check for negative transfer by comparing each head with a single-task model.
+
+## A multi-task ranker outputs several predictions. How do you turn them into one ranking score? {#mtl-score-fusion}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+- **Weighted sum:** score = w₁·P(click) + w₂·P(like) + w₃·E[watch time] − w₄·P(skip).
+- **Weighted product:** score = Π pᵢ^wᵢ, more robust to differences in scale between heads.
+- **Expected value:** in ads, score = pCTR × pCVR × bid, the expected revenue.
+
+**Setting the weights:** they encode business tradeoffs, so there is no offline optimum. Tune them with online A/B tests; large systems search them automatically (e.g. Bayesian optimization).
+
+**Key points:**
+- This separates **prediction** (the model predicts each probability accurately) from **decision** (the fusion weights express business preferences). When priorities change, retune the weights **without retraining**.
+- Each head must be **calibrated**; otherwise the weights don't mean what you think.
+
+## In multi-task learning, how do you handle tasks that are only defined on part of the data, and how do you combine their losses? {#mtl-task-sample-spaces}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Different sample spaces:** P(like) only makes sense for items that were watched, and conversion only after a click.
+- **Mask the loss:** compute each task's loss only on examples where its label is defined.
+- **Model the funnel (ESMM, Alibaba 2018):** for impression → click → conversion, training CVR only on clicked examples causes **sample selection bias**, because serving predicts on all impressions. ESMM trains on all impressions with pCTCVR = pCTR × pCVR, learning pCVR indirectly.
+
+**Combining losses:** total loss = Σ wᵢ·Lᵢ.
+- Normalize for scale first (BCE and MSE can differ by orders of magnitude); heavy-tailed targets such as watch time are often log-transformed.
+- Hand-tuned weights are common; automatic options include uncertainty weighting (Kendall et al., 2018), GradNorm (balances gradient magnitudes) and PCGrad (removes conflicting gradient components).
