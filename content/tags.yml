@@ -43,10 +43,21 @@ string:
   category: topic
   color: "#c8c03a"
   parent: algorithms
+dynamic-programming:
+  label: Dynamic Programming
+  category: topic
+  color: "#facc15"
+  parent: algorithms
 graphs:
   label: Graphs
   category: topic
   color: "#c2410c"
+  parent: algorithms
+dfs:
+  label: DFS
+  category: topic
+  color: "#ea580c"
+  description: Depth-first search and recursion
   parent: algorithms
 
 # Math
@@ -78,6 +89,12 @@ ml-basics:
   category: topic
   color: "#16a34a"
   description: Core ML concepts (bias-variance, regularization, evaluation, classic models)
+trees:
+  label: Tree Models
+  category: topic
+  color: "#15803d"
+  description: Decision trees, random forests, gradient boosting (XGBoost, LightGBM, CatBoost)
+  parent: ml-basics
 reinforcement-learning:
   label: Reinforcement Learning
   category: topic

@@ -73,28 +73,70 @@ Ways to reduce the cost:
 - **At inference:** the KV cache avoids recomputation, and multi-query or grouped-query attention shrinks it.
 
 
-## Why don't just use one matrix to calculate attention? {#why-don-t-just-use-one-matrix-to-calculate-attention}
+## Why does attention use separate $W_Q$, $W_K$ and $W_V$ instead of one matrix (or $X$ itself)? {#why-don-t-just-use-one-matrix-to-calculate-attention}
 <!-- tags: transformer | difficulty: medium -->
 
 ### Answer
-- 对称性死锁（Symmetry）：如果 $Q = K = X$，那么词 A 对词 B 的注意力得分（$x_A^T x_B$）必然严格等于词 B 对词 A 的得分（$x_B^T x_A$）。但自然语言是高度不对称的（例如“苹果”强烈关注“吃”，但“吃”不一定只关注“苹果”；形容词修饰名词，但名词不一定反向依赖形容词）。引入独立的 $W_Q$ 和 $W_K$ 打破了这种对称性。
-- 自反性主导（Self-Attention Collapse）：任何非零向量与自身的点积 $x_A^T x_A = \Vert{}x_A\Vert{}^2${} 往往远大于它与其他词的点积，导致模型永远只盯着自己看，无法聚合上下文信息。
-- 读写空间分离（K和V为什么要分开）：用来匹配的特征和要传递的信息不一定相同。比如代词"它"找先行词时，匹配看的是"名词、单数、有生命"等特征（K），取回的是这个词的语义内容（V）
-
+- **Symmetry:** if queries and keys are the same, either $Q = K = X$ or one shared projection $W$, the score matrix is symmetric:
+$$
+x_A^\top W W^\top x_B = x_B^\top W W^\top x_A
+$$
+  so token A attends to B exactly as strongly as B attends to A.
+  - But language is asymmetric. An adjective depends on the noun it modifies far more than the noun depends on it. "it" needs its antecedent; the antecedent doesn't need "it".
+  - Separate projections give the bilinear form $x_A^\top W_Q W_K^\top x_B$, which isn't symmetric.
+- **Each token attends mostly to itself:** with $Q = K$, a token's score with itself is $\lVert x_A \rVert^2$.
+  - By Cauchy–Schwarz, $x_A^\top x_B \le \lVert x_A \rVert \lVert x_B \rVert$. When norms are similar, the self-score is the largest in the row.
+  - So each token mostly attends to itself, and little context gets mixed in.
+  - With separate $W_Q$ and $W_K$, a token's query can point anywhere, including toward other tokens.
+- **Matching vs. content (why K and V are separate):** the features used to *find* a token differ from the information worth *retrieving* from it.
+  - When "it" looks for its antecedent, the keys encode matching features: noun, singular, inanimate.
+  - The values carry what should be copied into "it": the antecedent's meaning.
+  - One matrix would force a single representation to serve both purposes.
+- **Why not one merged $d \times d$ matrix $W_{QK} = W_Q W_K^\top$?** Mathematically the scores only depend on this product. Keeping it factored has three advantages:
+  - Each head's interaction has rank $d_{\text{head}}$, a cheap low-rank form, and each head gets its own subspace.
+  - The parameter count is $2 d \cdot d_{\text{head}}$ per head instead of $d^2$.
+  - You can cache the small per-token keys $k = W_K^\top x$ (the KV cache) instead of recomputing a $d$-dimensional product against every past token.
 
 ## What is Mixture of Experts (MoE)? {#what-is-mixture-of-experts-moe}
 <!-- tags: llm | difficulty: easy -->
 
 ### Answer
-MoE 是一种稀疏激活（Sparse Activation）架构：它将 Transformer 中的前馈网络（FFN）拆分为多个独立的子网络（“专家”），通过一个轻量级路由门控（Router），为每个输入的 Token 动态挑选少数几个最匹配的专家进行计算，从而实现“总参数量（知识容量）极大，但单次推理激活计算量（FLOPs）极小”的解耦。
+MoE is a **sparsely activated** architecture. It replaces the FFN in a transformer block with $E$ independent FFNs, the "experts". A lightweight **router** then sends each token to only a few of them.
 
+**How it works**
+- The router is a linear layer followed by a softmax that scores the experts for each token.
+- Each token is sent to its top-$k$ experts, usually $k = 1$ or $2$. Fine-grained MoEs such as DeepSeek-V3 use 8 of 256 small experts plus a shared expert.
+- The token's output is the router-weighted sum of those experts' outputs.
 
-## MoE 架构中，为什么只对 FFN 层做专家化，而很少对 Attention 层做 MoE？ {#moe-ffn-attention-moe}
+**Why use it:** it decouples *total parameters* (knowledge capacity) from *active parameters* (FLOPs per token).
+- Example: Mixtral 8×7B has about 47B parameters, but only about 13B are active per token. It runs at roughly the cost of a 13B dense model.
+
+**Challenges**
+- **Load balancing:**
+  - The router tends to collapse onto a few experts.
+  - The usual fix is an auxiliary balancing loss. DeepSeek-V3 instead adjusts per-expert biases.
+  - A capacity factor limits tokens per expert, and the overflow tokens are dropped.
+- **Memory:** all experts must sit in memory even though only a few run, so MoE saves compute, not memory.
+- **Communication:** expert parallelism places experts on different GPUs, so every MoE layer needs two all-to-all exchanges of tokens.
+- **Training instability:** router logits can blow up; a router z-loss penalizes large logits. Fine-tuning is also more fragile than for dense models.
+
+## In an MoE model, why are only the FFN layers turned into experts, and rarely attention? {#moe-ffn-attention-moe}
 <!-- tags: llm | difficulty: medium -->
 
 ### Answer
-Attention 层的核心瓶颈在于 KV Cache 显存占用与访存带宽，而非参数计算量（FFN 占了 Transformer 约 $2/3$ 的参数和计算量）。如果对 Attention 做多专家路由，每个 Token 在不同层选择不同专家会导致 KV Cache 无法统一缓存或显存翻倍。
+- **That's where the parameters are.**
+  - The FFN holds about 2/3 of a transformer's parameters and matmul FLOPs: $8d^2$ of the roughly $12d^2$ per layer.
+  - Sparsifying it gives the biggest gain in capacity per FLOP.
+- **FFNs are per-token; attention mixes tokens.**
+  - An FFN processes each position independently, so routing each token to a different expert is natural.
+  - In attention, a token's query is compared with *every* other token's key. If each token's K and V came from a different expert, the keys would live in different spaces and their dot products wouldn't be comparable.
+  - Fixing that means computing K and V with every expert for every token. That throws away the sparsity and multiplies the KV cache.
+- **Attention's bottleneck isn't parameters.**
+  - At long context, attention cost is dominated by the $QK^\top$ and $AV$ operations, plus reading the KV cache from memory. Both scale with sequence length, not with parameter count.
+  - So sparsifying the projection weights would save little.
+  - Attention is made cheaper in other ways: MQA/GQA, MLA (DeepSeek's compressed KV cache), and sliding-window or sparse attention.
 
+Attention experts have been studied (e.g. MoA, SwitchHead), but they are rarely used in production models.
 
 ## Explain positional embedding, why do we need it and what characteristics a good embeeding should have? {#explain-positional-embedding-why-do-we-need-it-and-what-s}
 <!-- tags: transformer, must-know | difficulty: medium -->
@@ -112,8 +154,22 @@ A good positional embeeding has the following characteristics
 <!-- tags: transformer | difficulty: medium -->
 
 ### Answer
-- 保持残差流维度 $d_{\text{model}}$ 恒定（不翻倍参数）
-- 且高维空间中位置子空间与语义子空间近似正交，线性层可轻松解耦。$\mathbf{q} = W_Q (\mathbf{e} + \mathbf{p}) = W_Q \mathbf{e} + W_Q \mathbf{p}$
+- **Constant width:** adding keeps the residual stream at $d_{\text{model}}$.
+  - Concatenating would widen every layer's input, adding parameters to every projection.
+  - The alternative is to give part of the fixed width to position, which leaves fewer dimensions for meaning.
+- **Little is lost:**
+  - A linear layer after concatenation computes $W[\mathbf e; \mathbf p] = W_1 \mathbf e + W_2 \mathbf p$. Adding gives $W(\mathbf e + \mathbf p) = W\mathbf e + W\mathbf p$, so the only difference is that the two parts share one projection.
+  - In high dimensions, the position and word embeddings occupy nearly orthogonal subspaces, so later layers can still pull them apart:
+  $$
+  \mathbf q = W_Q(\mathbf e + \mathbf p) = W_Q \mathbf e + W_Q \mathbf p
+  $$
+- **What attention sees:** with additive PE, the attention score expands into four terms:
+$$
+(\mathbf e_i + \mathbf p_i)^\top W_Q^\top W_K (\mathbf e_j + \mathbf p_j)
+$$
+  namely content–content, content–position, position–content and position–position.
+  - That position–position term is what lets the model learn relative-position patterns.
+  - Transformer-XL and DeBERTa later redesigned these terms explicitly.
 
 ## Compare positional encoding methods: sinusoidal, learned, ALiBi and RoPE. {#positional-encodings}
 <!-- tags: transformer, must-know | difficulty: hard -->

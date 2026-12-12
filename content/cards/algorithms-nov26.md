@@ -85,3 +85,38 @@ def total_sum(array, dimensions):
 
     return dfs(0)
 ```
+
+## 300. Longest Increasing Subsequence {#300-longest-increasing-subsequence}
+<!-- tags: dynamic-programming | difficulty: medium -->
+Given an integer array nums, return the length of the longest strictly increasing subsequence.
+
+### Answer
+- Solution1: dp[i] is the length of longest increase subsequence ending at index i. ($O(n^2)$
+- Solution2: greedy with Binary Search (patience sort) $O(nlogn)$
+```java
+class Solution {
+    public int lengthOfLIS(int[] nums) {
+        int n = nums.length;
+        List<Integer> list = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            int idx = binarySearch(list, nums[i]);
+            if (idx == list.size()) list.add(nums[i]);
+            else list.set(idx, nums[i]);
+        }
+        return list.size();
+    }
+
+    private int binarySearch(List<Integer> list, int x) {
+        int l = 0, h = list.size();
+        while (l < h) {
+            int mi = l + (h - l) / 2;
+            if (list.get(mi) < x) {
+                l = mi + 1;
+            } else {
+                h = mi;
+            }
+        }
+        return h;
+    }
+}
+```

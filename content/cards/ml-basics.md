@@ -188,7 +188,7 @@ Because the model already overfitted on the training set. If we fit Temperature 
 Check with residual plots (patterns mean non-linearity; a funnel shape means heteroscedasticity), Q–Q plots, and variance inflation factors (VIF) for collinearity. Fixes include feature transforms (log), robust standard errors, and ridge regression for collinearity.
 
 ## How does a decision tree choose its splits? {#decision-tree-splits}
-<!-- difficulty: medium -->
+<!-- tags: trees | difficulty: medium -->
 
 ### Answer
 At each node, the tree greedily picks the feature and threshold that most reduce impurity, weighted by child size.
@@ -201,8 +201,104 @@ Gini and entropy usually produce similar trees; Gini is slightly cheaper to comp
 
 Trees overfit easily, so control them with max depth, minimum samples per leaf, minimum impurity decrease, or pruning. Pros: interpretable, no feature scaling needed, handle non-linearity and mixed feature types. Cons: high variance and axis-aligned boundaries, which is why ensembles are preferred.
 
+## How does a decision tree handle continuous, categorical and missing features? {#tree-feature-types}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+**Continuous features**
+- Sort the node's samples by the feature and try thresholds between consecutive distinct values. One sorted scan with running sums scores every threshold, so the cost per feature is $O(n \log n)$ (or $O(n)$ with pre-sorting).
+- Large-scale GBDTs bucket values into about 255 bins first and only try bin edges (see `#histogram-split-finding`).
+
+**Categorical features**
+- **One-hot encoding:** each split is "category = c vs. the rest". That gives very unbalanced splits, so it takes many levels to group categories, and each indicator gets little data when cardinality is high.
+- **Label (ordinal) encoding:** cheap, but it imposes an arbitrary order. The tree must cut the integer range to isolate a group.
+- **Native partitioning:** with $k$ categories there are $2^{k-1}-1$ possible binary partitions. For regression or binary classification, sorting categories by mean target (or by $G/H$ in GBDT) and scanning that order finds the optimal partition in $O(k \log k)$ (Fisher, 1958). LightGBM does this.
+- **Target encoding:** replace each category with a smoothed mean of the target. Compute it out-of-fold, or with CatBoost's ordered statistics, otherwise it leaks the label.
+
+**Missing values**
+- **CART surrogate splits:** at prediction time, use another feature whose split best mimics the primary one.
+- **C4.5:** send the sample down both branches with fractional weights.
+- **XGBoost / LightGBM:** learn a default direction for missing values at each split (see `#xgboost-missing-values`). scikit-learn ≥ 1.3 trees do the same.
+- **Sentinel value** (e.g. −999): a tree can isolate it with one split, which keeps "missingness" as a signal. Mean imputation throws that signal away.
+
+## What's the difference between pre-pruning and post-pruning a decision tree? {#tree-pruning}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+**Pre-pruning (early stopping)** stops growth while the tree is being built: `max_depth`, `min_samples_split`, `min_samples_leaf`, `max_leaf_nodes`, `min_impurity_decrease`.
+- It's cheap.
+- But it is short-sighted (the *horizon effect*): a split with little gain can enable very good splits below it. XOR is the classic case: neither feature alone reduces impurity, yet two splits separate the data perfectly.
+
+**Post-pruning** grows a full tree, then removes subtrees that don't pay for themselves.
+
+**Cost-complexity (weakest-link) pruning** is used by CART and by scikit-learn's `ccp_alpha`:
+
+$$
+R_\alpha(T) = R(T) + \alpha\,|T|
+$$
+
+where $R(T)$ is the training error (or total impurity) and $|T|$ is the number of leaves.
+- For each internal node $t$, with subtree $T_t$, compute the error increase per removed leaf:
+$$
+g(t) = \frac{R(t) - R(T_t)}{|T_t| - 1}
+$$
+- Repeatedly collapse the node with the smallest $g(t)$. This produces a nested sequence of subtrees, one for each range of $\alpha$.
+- Pick $\alpha$ by cross-validation. scikit-learn's `cost_complexity_pruning_path` returns the candidates.
+
+**Reduced-error pruning** is a simpler alternative: replace a subtree with a leaf whenever that doesn't hurt accuracy on a held-out validation set.
+
+**In ensembles**
+- **Random forests** use unpruned, deep trees: averaging removes their variance.
+- **GBDT** uses shallow trees (limited depth). XGBoost grows to `max_depth`, then prunes back splits whose gain is below `gamma`. That is a form of post-pruning, so a split with negative gain can survive if a split below it has a large gain.
+
+## How is feature importance computed for tree models, and when is it misleading? {#tree-feature-importance}
+<!-- tags: trees, must-know | difficulty: medium -->
+
+### Answer
+**Methods**
+
+| Method | How | Notes |
+| --- | --- | --- |
+| Impurity / gain (MDI) | Sum of impurity decrease (loss reduction) from every split on the feature, weighted by node size | Default in scikit-learn (`feature_importances_`) and XGBoost (`gain`); free, but computed on training data |
+| Split count (`weight`) | How many times the feature is used to split | Crude; favors features with many thresholds |
+| Cover | Number of samples (or hessian sum) affected by the feature's splits | XGBoost option |
+| Permutation | Drop in validation score after shuffling one column | Model-agnostic, measures held-out impact; costs one prediction pass per feature |
+| SHAP | Shapley-value contribution of each feature to each prediction; TreeSHAP computes it exactly in polynomial time | Consistent; gives local explanations plus global importance as $\text{mean}\lvert\phi\rvert$ |
+| Drop-column | Retrain without the feature | Most faithful, most expensive |
+
+**When it misleads**
+- **High-cardinality bias:** MDI favors continuous and high-cardinality features. They offer many candidate thresholds, so they find spurious gains more easily; a random ID column can rank high.
+- **Computed on training data:** MDI rewards features the model used to overfit. Permutation importance on a validation set doesn't.
+- **Correlated features:** importance gets split between them, or arbitrarily given to one, so each looks less important than the group. Permutation importance has its own problem here: shuffling one of two correlated features creates unrealistic rows.
+- **Inconsistency:** XGBoost's `weight`, `gain` and `cover` can rank features differently.
+- **Not causal:** importance says what the model relies on, not what drives the outcome.
+
+**In practice:** use permutation importance on held-out data, or SHAP. Group correlated features and permute them together. A sanity check is to add a random-noise feature and see where it ranks.
+
+## Why don't trees need feature scaling, and why can't they extrapolate? {#tree-scaling-extrapolation}
+<!-- tags: trees | difficulty: easy -->
+
+### Answer
+**No scaling needed**
+- A split is a threshold comparison $x_j \le t$. It depends only on the *order* of a feature's values.
+- Any monotonic transform (standardizing, min-max scaling, log) keeps the order, so it gives the same partitions and the same tree; only the threshold values change.
+- So outliers in the *features* barely matter. Outliers in the *target* still do under MSE.
+- Compare: k-NN, SVM, linear models with regularization and neural nets are all sensitive to scale (see `#feature-scaling`).
+
+**No extrapolation**
+- A tree is a piecewise-constant function: each leaf predicts an average of training targets (or a fitted value from them).
+- Outside the training range of $x$, the input falls into an edge leaf and the prediction stays flat. For a random forest it can never leave $[\min y, \max y]$ of the training data. A GBDT is a sum of such step functions, so it is flat too.
+- Example: a tree trained on sales from a growing period predicts sales stuck at the last seen level.
+
+**Fixes**
+- Model a stationary target: differences, growth rates or ratios instead of levels.
+- Detrend with a linear model, then fit the tree to the residuals.
+- Use trees with linear models in the leaves (LightGBM's `linear_tree`).
+
+**A related weakness:** smooth or diagonal relationships (e.g. $y = x_1 + x_2$) need many axis-aligned splits, which approximate them as a staircase.
+
 ## Compare random forests and gradient boosting. {#random-forest-vs-gbdt}
-<!-- tags: must-know | difficulty: medium -->
+<!-- tags: trees, must-know | difficulty: medium -->
 
 ### Answer
 | | Random forest | Gradient boosting (XGBoost, LightGBM) |
@@ -215,6 +311,324 @@ Trees overfit easily, so control them with max depth, minimum samples per leaf, 
 | Tuning | few hyperparameters | many, but usually higher accuracy |
 
 Rule of thumb: random forest is a robust baseline; tuned gradient boosting typically wins on tabular data.
+
+## Why does bagging reduce variance, and why do random forests subsample features? {#bagging-variance-reduction}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+Take $B$ identically distributed trees, each with variance $\sigma^2$ and pairwise correlation $\rho$. The variance of their average is:
+
+$$
+\operatorname{Var}\Big(\frac{1}{B}\sum_{b=1}^{B} T_b\Big) = \frac{1}{B^2}\big(B\sigma^2 + B(B-1)\rho\sigma^2\big) = \rho\sigma^2 + \frac{1-\rho}{B}\sigma^2
+$$
+
+- **More trees** shrink only the second term. The variance then levels off at $\rho\sigma^2$, which is why adding trees never makes a random forest overfit; it just stops helping.
+- **Lower correlation** is the only way to cut the first term. Bootstrap samples alone leave trees highly correlated, because they all split on the same strong features first.
+- **Feature subsampling:** at each split, consider only $m$ random features, typically $m=\sqrt{p}$ for classification and $p/3$ for regression (`max_features`).
+  - A smaller $m$ gives lower $\rho$, but each tree is weaker (higher $\sigma^2$ and bias).
+  - Tune $m$ with OOB or cross-validation.
+- **Bias:** averaging doesn't change bias, which stays about that of one tree. So bagging uses deep, low-bias, high-variance trees.
+
+Bagging helps *unstable* learners, where small data changes move the model a lot: trees, neural nets. It does little for stable ones such as k-NN or linear regression.
+
+## What is out-of-bag (OOB) error? {#out-of-bag-error}
+<!-- tags: trees | difficulty: easy -->
+
+### Answer
+- A bootstrap sample draws $n$ points with replacement. The chance a given point is never drawn is
+$$
+\Big(1-\frac{1}{n}\Big)^n \to e^{-1} \approx 0.368
+$$
+  So each tree sees about 63.2% of the unique samples, and about 36.8% are *out of bag* for it.
+- **OOB prediction** for sample $i$: aggregate only the trees that did not train on $i$, about $B/3$ of them.
+- **OOB error:** the error of these predictions over all samples. It is a nearly free validation estimate, close to cross-validation, with no held-out set needed. Use `oob_score=True` in scikit-learn.
+- **OOB permutation importance** was Breiman's original random forest importance: shuffle a feature in each tree's OOB samples and measure the error increase.
+
+**Caveats**
+- It is slightly pessimistic, since each OOB prediction uses only about a third of the trees.
+- It is invalid when rows aren't independent (time series, several rows per user), because the bootstrap leaks across related rows. Use a grouped or time-based split instead.
+- It gets optimistically biased if you tune many hyperparameters against it.
+- GBDT has no direct equivalent. scikit-learn's `GradientBoosting*` with `subsample < 1` gives only `oob_improvement_`.
+
+## Walk through the gradient boosting (GBDT) algorithm. {#gbdt-algorithm}
+<!-- tags: trees, must-know | difficulty: medium -->
+
+### Answer
+GBDT builds an additive model of $M$ trees, $F_M(x) = F_0(x) + \nu \sum_{m=1}^{M} h_m(x)$, one tree at a time. Each new tree corrects the current ensemble.
+
+1. **Initialize** with the best constant:
+$$
+F_0 = \arg\min_c \sum_i L(y_i, c)
+$$
+   This is the mean for MSE, the median for absolute error, and the log-odds $\log\frac{\bar p}{1-\bar p}$ for log loss.
+2. **For $m = 1, \dots, M$:**
+   - **Pseudo-residuals:** the negative gradient of the loss at the current prediction,
+   $$
+   r_{im} = -\left.\frac{\partial L(y_i, F)}{\partial F}\right|_{F = F_{m-1}(x_i)}
+   $$
+   - **Fit a regression tree** $h_m$ to the pairs $(x_i, r_{im})$ with MSE splits. This gives leaf regions $R_{jm}$.
+   - **Set leaf values** with a line search per leaf:
+   $$
+   \gamma_{jm} = \arg\min_\gamma \sum_{x_i \in R_{jm}} L\big(y_i, F_{m-1}(x_i) + \gamma\big)
+   $$
+   XGBoost and LightGBM use one Newton step instead: $-G/(H+\lambda)$ (see `#xgboost-objective`).
+   - **Update with shrinkage:**
+   $$
+   F_m(x) = F_{m-1}(x) + \nu \sum_j \gamma_{jm}\,\mathbb{1}[x \in R_{jm}]
+   $$
+
+**Key points**
+- The trees are always *regression* trees, even for classification. They predict a raw score (a logit), and a sigmoid or softmax turns it into a probability.
+- **Multiclass** with $K$ classes fits $K$ trees per round, one per class logit.
+- **Learning rate** $\nu$ (0.01–0.3): smaller values need more trees but generalize better. Choose the number of trees with early stopping on a validation set.
+- **Stochastic gradient boosting** (Friedman) fits each tree on a random row subsample. This adds regularization and speed.
+- **Inference** sums one leaf value from each tree: $O(M \cdot \text{depth})$.
+
+## Why is it called *gradient* boosting? {#why-gradient-boosting}
+<!-- tags: trees, must-know | difficulty: medium -->
+
+### Answer
+It is **gradient descent in function space**.
+
+Treat the predictions on the training set, $\mathbf F = (F(x_1), \dots, F(x_n))$, as the parameters, and minimize $\mathcal L(\mathbf F) = \sum_i L(y_i, F_i)$. One step of gradient descent would be:
+
+$$
+\mathbf F \leftarrow \mathbf F - \eta\, \nabla_{\mathbf F}\mathcal L
+$$
+
+But that gradient is only defined on the training points. So GBDT **fits a tree to the negative gradient**. The tree is the closest function in its class to the steepest-descent direction, and it also works on new $x$. The learning rate is the step size, and the per-leaf line search chooses how far to step.
+
+**Negative gradients for common losses:**
+
+| Loss | $L(y, F)$ | Pseudo-residual $-\partial L/\partial F$ |
+| --- | --- | --- |
+| Squared error | $\tfrac12 (y - F)^2$ | $y - F$: the ordinary residual |
+| Log loss ($p = \sigma(F)$) | $-[y\log p + (1-y)\log(1-p)]$ | $y - p$ |
+| Absolute error | $\lvert y - F \rvert$ | $\operatorname{sign}(y - F)$: robust to outliers; leaf value = median residual |
+| Huber | quadratic near 0, linear beyond $\delta$ | residual clipped to $[-\delta, \delta]$ |
+
+- "Fitting the residuals" is just the squared-error special case. The gradient view extends boosting to *any* differentiable loss: ranking, quantile, Poisson, custom.
+- Compare with neural nets: gradient descent there updates *parameters*; boosting adds a new *function* at each step.
+- AdaBoost turns out to be gradient boosting with the exponential loss $e^{-yF}$.
+
+## Explain XGBoost's objective: the second-order approximation, the leaf weights and the split gain. {#xgboost-objective}
+<!-- tags: trees, must-know | difficulty: hard -->
+
+### Answer
+**Regularized objective** at round $t$, with $T$ leaves and leaf weights $w_j$:
+
+$$
+\text{Obj}^{(t)} = \sum_i L\big(y_i, \hat y_i^{(t-1)} + f_t(x_i)\big) + \Omega(f_t), \qquad \Omega(f) = \gamma T + \tfrac12 \lambda \sum_{j=1}^{T} w_j^2
+$$
+
+**Second-order Taylor expansion** around the current prediction, with $g_i = \partial L/\partial \hat y$ and $h_i = \partial^2 L/\partial \hat y^2$:
+
+$$
+\text{Obj}^{(t)} \approx \sum_i \Big[g_i f_t(x_i) + \tfrac12 h_i f_t(x_i)^2\Big] + \Omega(f_t) + \text{const}
+$$
+
+**Group the samples by leaf.** For leaf $j$, with sample set $I_j$, write $G_j = \sum_{i \in I_j} g_i$ and $H_j = \sum_{i \in I_j} h_i$:
+
+$$
+\text{Obj} \approx \sum_{j=1}^{T}\Big[G_j w_j + \tfrac12 (H_j + \lambda) w_j^2\Big] + \gamma T
+$$
+
+Each leaf is an independent quadratic in $w_j$, so:
+
+$$
+w_j^* = -\frac{G_j}{H_j + \lambda}, \qquad \text{Obj}^* = -\frac12 \sum_{j} \frac{G_j^2}{H_j + \lambda} + \gamma T
+$$
+
+**Split gain:** the score of the two children minus the score of the parent:
+
+$$
+\text{Gain} = \frac12\left[\frac{G_L^2}{H_L+\lambda} + \frac{G_R^2}{H_R+\lambda} - \frac{(G_L+G_R)^2}{H_L+H_R+\lambda}\right] - \gamma
+$$
+
+**Takeaways**
+- **Newton step:** the second-order term gives curvature-aware leaf values and faster convergence than plain gradient boosting.
+- **Custom losses:** any twice-differentiable loss plugs in by supplying $(g_i, h_i)$.
+- **$\lambda$** shrinks leaf weights toward 0, which matters most in leaves with few samples or small $H$.
+- **$\gamma$** is the minimum gain needed to keep a split, so it prunes the tree.
+- **`min_child_weight`** is the minimum $H_j$ in a leaf. For log loss, $h = p(1-p)$, so confident leaves have a tiny hessian and would otherwise get huge, unstable weights.
+- **Examples:**
+  - MSE: $g = \hat y - y$ and $h = 1$, so $w^* = \frac{\sum (y_i - \hat y_i)}{n_j + \lambda}$, a shrunk mean residual.
+  - Log loss: $g = p - y$ and $h = p(1-p)$.
+- **XGBoost's other contributions:**
+  - shrinkage and column subsampling;
+  - a weighted quantile sketch (weighted by hessian) for proposing split candidates;
+  - sparsity-aware split finding;
+  - cache-aware column blocks.
+
+## Compare XGBoost, LightGBM and CatBoost. {#xgboost-lightgbm-catboost}
+<!-- tags: trees, must-know | difficulty: medium -->
+
+### Answer
+| | XGBoost | LightGBM | CatBoost |
+| --- | --- | --- | --- |
+| Tree growth | Level-wise (depth-wise) by default; `lossguide` optional | **Leaf-wise** (best-first): split the leaf with the largest gain; capped by `num_leaves` | **Oblivious (symmetric) trees**: the same split for every node at a level |
+| Split finding | Exact or histogram (`hist` is the default since 2.0) | Histogram + **GOSS** + **EFB** | Histogram over quantized borders |
+| Categorical features | One-hot, or native with `enable_categorical` | Native: categories sorted by gradient statistics | **Ordered target statistics** + automatic feature combinations |
+| Distinctive idea | Regularized second-order objective, sparsity-aware splits | Speed on large data | **Ordered boosting** against prediction shift; strong defaults |
+| Watch out for | Slower than LightGBM on large data | Leaf-wise trees overfit small data: limit `max_depth`, `min_data_in_leaf` | Slower training; fast inference |
+
+**The ideas behind the names**
+- **Leaf-wise growth:** for the same number of leaves it reaches lower loss than level-wise growth, but it builds deep, unbalanced trees.
+- **GOSS (Gradient-based One-Side Sampling):**
+  - keep the top $a\%$ of samples by $|g|$ (the ones still badly fit);
+  - randomly sample $b\%$ of the rest, and up-weight those by $\frac{1-a}{b}$ so the gradient sums stay unbiased.
+- **EFB (Exclusive Feature Bundling):** sparse features that are rarely non-zero together (e.g. one-hot columns) get merged into one feature with offset bins. This cuts the number of features.
+- **Oblivious trees:**
+  - A depth-$d$ tree is a lookup table indexed by $d$ binary tests, which makes inference very fast.
+  - The symmetric structure also acts as a regularizer.
+- **Ordered boosting / target statistics:**
+  - Encoding a category with its mean target, or computing a sample's residual with a model that trained on that same sample, leaks its label.
+  - CatBoost uses a random permutation of the data and computes both from *earlier* samples only.
+
+**When to pick which**
+- **LightGBM:** large datasets where training speed matters.
+- **CatBoost:** many high-cardinality categorical features, or little time to tune.
+- **XGBoost:** a mature ecosystem and wide deployment support.
+
+With tuning, accuracy is usually close across all three.
+
+## How does histogram-based split finding work, and why is it faster? {#histogram-split-finding}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+**Exact greedy split finding**
+- For each feature, sort the node's values, then scan all $n-1$ thresholds while accumulating $G_L$ and $H_L$.
+- Cost: $O(n \cdot d)$ per level, plus the sort (or memory for pre-sorted indices).
+- Memory access is random, which is cache-unfriendly.
+
+**Histogram method** (LightGBM, XGBoost `hist`)
+1. **Once, before training:** bucket each feature into at most `max_bin` bins (default about 255) at quantile boundaries. Store each value as a small integer (uint8), which uses 4–8× less memory than floats.
+2. **At each node, build a histogram:** for every sample, add its $g_i$ and $h_i$ to its bin. This is one sequential $O(n \cdot d)$ pass with a small constant.
+3. **Scan the bins:** evaluate only the $B$ bin edges, which costs $O(B \cdot d)$ with $B \ll n$.
+
+**Histogram subtraction:** parent histogram − small child's histogram = large child's histogram. So only the smaller child needs a full build, which roughly halves the work.
+
+**Why it wins**
+- Far fewer candidate thresholds.
+- Compact, cache-friendly data.
+- Easy to parallelize: threads or GPUs build histograms in parallel, and distributed workers exchange small histograms instead of raw data.
+- Accuracy loss is minimal. The coarse thresholds even act as mild regularization.
+
+**XGBoost's `approx` method** proposes candidate splits with a *weighted quantile sketch*, using the hessian $h_i$ as each sample's weight. The candidates come either once per tree (global) or at every split (local).
+
+## How does XGBoost handle missing values? {#xgboost-missing-values}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+It uses **sparsity-aware split finding**, which learns a *default direction* for each split.
+
+1. For a candidate split on feature $j$, scan only the samples where $x_j$ is present. Missing samples' totals come for free: node total minus present.
+2. Compute the gain twice:
+   - all missing samples go left: add $(G_{\text{miss}}, H_{\text{miss}})$ to the left child;
+   - all missing samples go right: add them to the right child.
+3. Keep the better direction and store it in the node. At prediction time, a missing value follows that default branch.
+
+**Why this is good**
+- **Missingness as signal:** if "no income reported" goes with high risk, the learned direction captures that. Mean imputation would blur it.
+- **Speed:** cost is proportional to the number of *non-missing* entries, so it is very fast on sparse data (one-hot columns, bag-of-words).
+
+**Pitfalls**
+- **Sparse inputs:** in a sparse matrix (CSR), XGBoost treats absent entries, i.e. zeros, as *missing*. Dense input treats 0 as a value. The same data can therefore train different models depending on its format. Be consistent, or set `missing=` explicitly.
+- **Missing at serving but not in training:** if a feature was never missing in training, the default direction was never learned and is arbitrary. This is a training–serving skew risk.
+- **Missingness drift:** if the cause of missing values changes in production (e.g. a logging bug), the learned direction becomes wrong. Monitor the missing rate per feature.
+
+**Other libraries**
+- LightGBM does the same (`use_missing`, `zero_as_missing`).
+- CatBoost treats missing values as min or max by default.
+- scikit-learn's `HistGradientBoosting*` also learns the direction.
+
+## What are the key GBDT hyperparameters, and how do you tune them? {#gbdt-hyperparameters}
+<!-- tags: trees, must-know | difficulty: medium -->
+
+### Answer
+**The groups (XGBoost name / LightGBM name)**
+
+| Group | Parameters | Effect |
+| --- | --- | --- |
+| Boosting | `learning_rate` ($\eta$), `n_estimators` | Trade off against each other: a lower $\eta$ with more trees usually generalizes better but trains slower. Set the tree count with **early stopping** |
+| Tree complexity | `max_depth` (3–8) / `num_leaves` (keep it below $2^{d}$ for depth $d$); `min_child_weight` / `min_data_in_leaf`; `gamma` / `min_split_gain` | The main bias–variance knobs. For LightGBM, `num_leaves` matters most |
+| Randomness | `subsample` / `bagging_fraction` (0.5–1); `colsample_bytree` / `feature_fraction` (0.5–1) | Lower the correlation between trees and speed up training |
+| Regularization | `reg_lambda` (L2 on leaf weights), `reg_alpha` (L1) | Shrink leaf values; help with noisy data and small leaves |
+| Imbalance | `scale_pos_weight` ≈ #neg/#pos | Boosts recall, but distorts probabilities; recalibrate, or tune the threshold instead |
+
+**A practical tuning order**
+1. Set a fairly high learning rate (0.1) and use early stopping (e.g. 50 rounds) on a validation set.
+2. Tune tree complexity: `max_depth` / `num_leaves` and `min_child_weight`.
+3. Tune sampling: `subsample` and `colsample_bytree`.
+4. Tune regularization: `lambda`, `alpha`, `gamma`.
+5. Lower the learning rate (0.01–0.05) and let early stopping raise the tree count, for the final model.
+
+Search these with random search or Bayesian optimization (Optuna) rather than a grid.
+
+**Diagnosing**
+- A large train–validation gap means overfitting: lower depth or leaves, raise `min_child_weight`, add subsampling or regularization.
+- Both errors high means underfitting: allow deeper trees, more rounds, or a higher learning rate.
+
+**Gotchas**
+- Use a time-based or grouped validation split when the data needs one.
+- Early stopping on the test set leaks it. Use a separate validation set.
+- Match `eval_metric` to the business metric (AUC, log loss, NDCG).
+
+## Boosting is sequential. How do GBDT libraries parallelize training? {#gbdt-parallelization}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+The rounds really are sequential: tree $m$ needs the gradients from trees $1..m-1$. The parallelism is **inside** each tree, mostly in finding splits.
+
+**On one machine (multithreading, GPU)**
+- **Feature-parallel:** threads evaluate different features' best splits at the same time, then take the best overall.
+- **Parallel histogram building:** split the rows across threads. Each thread builds partial histograms, which are then summed. GPUs build them with atomic adds over millions of rows.
+- **XGBoost's column blocks:** data is stored once, sorted by column, in compressed blocks that every tree reuses. This enables parallel per-feature scans and *out-of-core* training.
+- Gradient and hessian computation, and prediction updates, are trivially parallel across rows.
+
+**Distributed** (XGBoost on Spark or Dask, LightGBM)
+- **Data-parallel:**
+  - Each worker holds a shard of the rows and builds local histograms.
+  - An **all-reduce** sums the histograms; LightGBM uses reduce-scatter so each worker handles some features.
+  - Every worker then finds the same best split.
+  - Communication is $O(\text{bins} \times \text{features})$, independent of $n$.
+- **Feature-parallel:** each worker holds all rows but only some features. It finds its best local split and broadcasts it. This is good for wide but short data.
+- **Voting-parallel** (LightGBM):
+  - Each worker votes for its locally best top-$k$ features.
+  - Histograms are aggregated only for the winning features.
+  - This cuts communication when there are many features.
+
+**Inference** parallelizes across both rows and trees, since a prediction is just a sum.
+
+Random forests, by contrast, are embarrassingly parallel across trees.
+
+## When do GBDTs beat neural networks on tabular data, and when do neural nets win? {#gbdt-vs-neural-nets-tabular}
+<!-- tags: trees | difficulty: medium -->
+
+### Answer
+**GBDT usually wins on typical tabular data** (up to millions of rows, heterogeneous columns). Benchmarks such as Grinsztajn et al., 2022, "Why do tree-based models still outperform deep learning on tabular data?", give these reasons:
+- **Irregular targets:** tabular targets are often non-smooth functions of the features, with thresholds and interactions. Trees model them directly; neural nets are biased toward smooth functions.
+- **Robust to uninformative features:** splits simply ignore them, while an MLP's performance degrades.
+- **Each column means something:** trees aren't rotation-invariant, which suits columns that each mean something. MLPs mix all features together from the first layer.
+- **Little preprocessing:** no scaling; missing values and mixed types are handled natively.
+- **Cheap:** fast to train and tune on CPUs, strong defaults, and interpretable (SHAP).
+
+**Neural nets win when**
+- **The data is huge** and keeps arriving. Neural nets keep improving with scale and support online or incremental updates.
+- **Inputs are unstructured or mixed:** text, images, sequences or graphs alongside tabular features, learned end to end.
+- **There are high-cardinality IDs:** users, items, ads. Learned embeddings capture similarity, which is why large-scale recommender and CTR systems moved from GBDT to deep models.
+- **You need multi-task learning, transfer or pre-training,** or embeddings to reuse downstream, e.g. two-tower retrieval.
+- **The model must be differentiable** inside a larger system.
+
+**Recent developments**
+- Tabular deep models (FT-Transformer, TabM) are competitive with tuning.
+- Tabular foundation models such as **TabPFN** do very well on *small* datasets (up to about 10k rows) without training.
+- GBDT is still the default strong baseline.
+
+**In practice**
+- Start with GBDT.
+- Ensembles of GBDT and a neural net often beat either one alone.
+- In ranking systems, GBDT outputs or leaf indices are sometimes fed into a neural net or a linear model as features.
 
 ## What is an SVM, and what is the kernel trick? {#svm-kernel-trick}
 <!-- difficulty: medium -->
@@ -288,15 +702,53 @@ Typical rates are 0.1–0.5. Dropout is less common with batch norm in CNNs, and
 <!-- difficulty: easy -->
 
 ### Answer
-| Activation | Range | Notes |
-| --- | --- | --- |
-| Sigmoid | $(0, 1)$ | saturates, so gradients vanish; not zero-centered. Use for binary outputs and gates |
-| Tanh | $(-1, 1)$ | zero-centered, still saturates. Used in RNN/LSTM cells |
-| ReLU $\max(0, x)$ | $[0, \infty)$ | cheap, no saturation for $x > 0$; "dying ReLU" when units get stuck at 0 |
-| Leaky ReLU | unbounded | small negative slope fixes dying units |
-| GELU / SiLU (Swish) | unbounded | smooth ReLU variants; default in transformers |
+- **Sigmoid**, range $(0, 1)$
+  - $\sigma(x) = \dfrac{1}{1+e^{-x}}$
+  - $\sigma'(x) = \sigma(x)\big(1-\sigma(x)\big) \le 0.25$
+- **Tanh**, range $(-1, 1)$
+  - $\tanh x = \dfrac{e^x - e^{-x}}{e^x + e^{-x}} = 2\sigma(2x) - 1$
+  - $\tanh' x = 1 - \tanh^2 x \le 1$
+- **ReLU**, range $[0, \infty)$
+  - $f(x) = \max(0, x)$
+  - $f'(x) = \mathbb 1[x > 0]$ (by convention $0$ at $x = 0$, where it isn't differentiable)
+- **Leaky ReLU**, range $(-\infty, \infty)$, with $\alpha \approx 0.01$
+  - $f(x) = \max(\alpha x, x)$
+  - $f'(x) = 1$ if $x > 0$, else $\alpha$
+- **GELU**, range $\approx [-0.17, \infty)$
+  - $f(x) = x\,\Phi(x)$, often computed as $\tfrac12 x\big(1 + \tanh[\sqrt{2/\pi}\,(x + 0.044715x^3)]\big)$
+  - $f'(x) = \Phi(x) + x\,\varphi(x)$
+  - $\Phi$ and $\varphi$ are the standard normal CDF and PDF.
+- **SiLU / Swish**, range $\approx [-0.28, \infty)$
+  - $f(x) = x\,\sigma(x)$
+  - $f'(x) = \sigma(x)\big(1 + x(1-\sigma(x))\big)$
 
-Non-linearity is essential: without it, any stack of linear layers collapses into a single linear map. Modern LLM feed-forward blocks often use gated variants such as **SwiGLU**.
+<img src="img/activations.svg" alt="Plots of sigmoid, tanh, ReLU, Leaky ReLU, GELU and SiLU on x from −4 to 4">
+
+<img src="img/activation-derivatives.svg" alt="Plots of the derivatives of the same activation functions">
+
+**Why each one**
+- **Sigmoid**
+  - It saturates: $\sigma'$ is at most $0.25$ and goes to 0 for large $|x|$.
+  - So each layer shrinks the backpropagated gradient by at least 4×, and deep sigmoid networks suffer vanishing gradients.
+  - Its outputs are all positive (not zero-centered), so a neuron's weight gradients share the same sign, which makes updates zigzag.
+  - Use it for binary outputs and for gates (LSTM, GLU).
+- **Tanh**
+  - Zero-centered, with a gradient of $1$ at the origin.
+  - It still saturates at both ends.
+  - Used in RNN and LSTM cells.
+- **ReLU**
+  - Cheap to compute.
+  - Its gradient is exactly $1$ for $x > 0$, so there's no saturation on that side, and it gives sparse activations.
+  - The downside is **dying ReLU**: a unit whose input stays negative gets zero gradient and never recovers. A large learning rate or a bad bias update can cause this.
+  - Use He initialization.
+- **Leaky ReLU / PReLU:** a small negative slope ($\alpha$ fixed, or learned in PReLU) keeps some gradient flowing, which fixes dying units.
+- **GELU and SiLU**
+  - Smooth versions of ReLU: the input is weighted by how likely it is to be positive ($\Phi(x)$ or $\sigma(x)$) instead of gated hard.
+  - They are **non-monotonic**: there's a small dip below 0 for negative $x$, at about $x = -0.75$ for GELU and $x = -1.28$ for SiLU.
+  - Their derivative is non-zero for negative inputs and slightly overshoots 1 (about 1.13 for GELU and 1.10 for SiLU).
+  - GELU is used in BERT and GPT-2/3. SiLU is used in Llama-style models through **SwiGLU**: $\text{FFN}(x) = \big(\text{SiLU}(xW_1) \odot xW_3\big)W_2$.
+
+**Why non-linearity at all:** without it, any stack of linear layers collapses into a single linear map, $W_2(W_1 x) = (W_2W_1)x$.
 
 ## Explain backpropagation. {#backpropagation}
 <!-- tags: must-know | difficulty: medium -->

@@ -391,6 +391,7 @@ code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 6px; fo
 }
 .md th, .md td { padding: 8px 12px; text-align: left; border-bottom: 0.5px solid var(--separator); }
 .md th { font-weight: 600; color: var(--label-2); font-size: 13px; text-transform: uppercase; letter-spacing: 0.02em; }
+.md th .katex { text-transform: none; }
 .md img { max-width: 100%; border-radius: 12px; }
 .md blockquote { margin: 0 0 0.8em; padding-left: 14px; border-left: 3px solid var(--fill-2); color: var(--label-2); }
 .md .katex-display, .md .katex-block { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 0.6em 0; }
