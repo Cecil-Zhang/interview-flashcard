@@ -145,7 +145,7 @@ class Solution:
         return ans
 ```
 
-## 268. Missing Number
+## 268. Missing Number {#268-missing-number}
 <!-- tags: arrays | difficulty: medium -->
 Given an array nums containing n distinct numbers in the range [0, n], return the only number in the range that is missing from the array.
 
