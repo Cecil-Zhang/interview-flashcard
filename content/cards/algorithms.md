@@ -37,7 +37,7 @@ already-finalized node cheaper, so the result can be wrong.
 Use **Bellman–Ford** (`O(VE)`, also detects negative cycles) or, for DAGs, a topological-order relaxation.
 
 ## How to implement binary search and its variants? {#how-to-implement-binary-search-and-its-variants}
-<!-- tags: array | difficulty: medium -->
+<!-- tags: arrays | difficulty: medium -->
 
 ### Answer
 1. Set `left = 0, right = nums.length`
