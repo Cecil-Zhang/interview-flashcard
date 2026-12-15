@@ -120,3 +120,27 @@ class Solution {
     }
 }
 ```
+
+## 435. Non-overlapping Intervals {#435-non-overlapping-intervals}
+<!-- tags: interval | difficulty: medium -->
+Given an array of intervals intervals where intervals[i] = [starti, endi], return the minimum number of intervals you need to remove to make the rest of the intervals non-overlapping.
+
+### Answer
+Sort by end time and greedily remove one with larger end time.
+```python
+class Solution:
+    def eraseOverlapIntervals(self, intervals: List[List[int]]) -> int:
+        intervals.sort(key = lambda x: x[1])
+        ans = 0
+        k = -inf
+        
+        for x, y in intervals:
+            if x >= k:
+                # Case 1
+                k = y
+            else:
+                # Case 2
+                ans += 1
+        
+        return ans
+```

@@ -353,6 +353,7 @@ $$
 $$
 
 where $y_w$ is the preferred and $y_l$ the rejected response.
+
 3. **Optimize the policy with RL** (usually PPO) to maximize reward while staying close to the SFT reference model:
 
 $$

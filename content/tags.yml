@@ -43,6 +43,11 @@ string:
   category: topic
   color: "#c8c03a"
   parent: algorithms
+interval:
+  label: Interval
+  category: topic
+  color: "#facc15"
+  parent: algorithms
 dynamic-programming:
   label: Dynamic Programming
   category: topic
