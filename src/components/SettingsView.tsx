@@ -1,30 +1,35 @@
 import { useRef, useState } from 'react'
-import type { ReviewEntry } from '../lib/types'
-import type { Settings } from '../lib/storage'
+import type { Card, CardStatus } from '../lib/types'
+import type { History, Settings } from '../lib/storage'
 import { parseHistory, serializeHistory } from '../lib/storage'
 import type { SyncStatus } from '../lib/useSync'
 import { syncText } from './SyncIndicator'
 import { MinusIcon, PlusIcon } from './Icons'
+import { statusLabel } from '../lib/status'
 
 interface Props {
   settings: Settings
-  log: ReviewEntry[]
+  history: History
+  /** Snoozed and suspended cards, most recently hidden first. */
+  hidden: Array<{ card: Card; status: CardStatus }>
+  onRestore: (id: string) => void
   syncStatus: SyncStatus
   onUpdate: (patch: Partial<Settings>) => void
   onSyncNow: () => void
-  onImport: (entries: ReviewEntry[]) => void
+  onImport: (history: History) => void
   onReset: () => void
 }
 
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=interview-flashcard'
 
-export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, onImport, onReset }: Props) {
+export function SettingsView({ settings, history, hidden, onRestore, syncStatus, onUpdate, onSyncNow, onImport, onReset }: Props) {
+  const { log } = history
   const [token, setToken] = useState('')
   const [message, setMessage] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
 
   const exportHistory = () => {
-    const blob = new Blob([serializeHistory(log)], { type: 'application/json' })
+    const blob = new Blob([serializeHistory(history)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = `flashcard-history-${new Date().toISOString().slice(0, 10)}.json`
@@ -34,9 +39,10 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
 
   const importHistory = async (file: File) => {
     try {
-      const entries = parseHistory(await file.text())
-      onImport(entries)
-      setMessage(`Imported ${entries.length} review${entries.length === 1 ? '' : 's'}.`)
+      const imported = parseHistory(await file.text())
+      onImport(imported)
+      const n = imported.log.length
+      setMessage(`Imported ${n} review${n === 1 ? '' : 's'}${imported.status.length ? ` and ${imported.status.length} snooze/suspend changes` : ''}.`)
     } catch (e) {
       setMessage(`Import failed: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -129,6 +135,21 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
         </div>
       </section>
 
+      <HiddenCards title="Snoozed" items={hidden.filter((h) => h.status.kind === 'snoozed')} onRestore={onRestore} />
+      <HiddenCards title="Suspended" items={hidden.filter((h) => h.status.kind === 'suspended')} onRestore={onRestore} />
+      {hidden.length === 0 && (
+        <section className="group">
+          <h3 className="section-header">Hidden Cards</h3>
+          <div className="list">
+            <div className="row row-empty">No snoozed or suspended cards</div>
+          </div>
+          <p className="section-footer">
+            Use the ⋯ button on a card to snooze it (not learned yet) or suspend it (not useful). Hidden cards don't
+            come up in Study but can still be found in Search.
+          </p>
+        </section>
+      )}
+
       <section className="group">
         <h3 className="section-header">Backup</h3>
         <div className="list">
@@ -159,7 +180,7 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
             type="button"
             className="row row-button is-destructive"
             onClick={() => {
-              if (confirm('Delete all review history stored in this browser? (Synced history in the Gist is not touched.)'))
+              if (confirm('Delete all review history and snoozed/suspended cards stored in this browser? (Synced history in the Gist is not touched.)'))
                 onReset()
             }}
           >
@@ -171,5 +192,36 @@ export function SettingsView({ settings, log, syncStatus, onUpdate, onSyncNow, o
         </p>
       </section>
     </>
+  )
+}
+
+function HiddenCards({ title, items, onRestore }: {
+  title: string
+  items: Array<{ card: Card; status: CardStatus }>
+  onRestore: (id: string) => void
+}) {
+  if (!items.length) return null
+  return (
+    <section className="group">
+      <h3 className="section-header">
+        {title} · {items.length}
+      </h3>
+      <div className="list">
+        {items.map(({ card, status }) => (
+          <div className="row" key={card.id}>
+            <div className="row-stacked hidden-card">
+              <span className="row-title" dangerouslySetInnerHTML={{ __html: card.titleHtml }} />
+              <span className="row-subtitle">
+                {status.kind === 'snoozed' ? `${statusLabel(status)} · ` : ''}
+                {card.domain}
+              </span>
+            </div>
+            <button type="button" className="btn btn-tinted btn-small" onClick={() => onRestore(card.id)}>
+              Restore
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }

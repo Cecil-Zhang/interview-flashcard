@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SCHEDULER, computeStates, previewIntervals, review } from '../src/lib/scheduler'
 import { buildQueue, filterCards, newCardsToday } from '../src/lib/picker'
 import { mergeLogs, parseHistory, serializeHistory } from '../src/lib/storage'
-import type { Card, ReviewEntry, Tag } from '../src/lib/types'
+import type { Card, ReviewEntry, StatusEntry, Tag } from '../src/lib/types'
 
 const DAY = 86_400_000
 const T0 = new Date('2026-01-10T09:00:00').getTime()
@@ -84,7 +84,13 @@ describe('storage', () => {
 
   it('round-trips the history file', () => {
     const log: ReviewEntry[] = [{ c: 'x', t: 1, g: 3, h: 'abc' }]
-    expect(parseHistory(serializeHistory(log))).toEqual(log)
+    const status: StatusEntry[] = [{ c: 'x', t: 2, s: 'snooze', u: 9 }, { c: 'y', t: 3, s: 'suspend' }]
+    expect(parseHistory(serializeHistory({ log, status }))).toEqual({ log, status })
+    expect(parseHistory(serializeHistory({ log: [], status: [] }))).toEqual({ log: [], status: [] })
+  })
+
+  it('reads history files written before suspend/snooze existed', () => {
+    expect(parseHistory('{"version":1,"log":[\n{"c":"x","t":1,"g":3}\n]}')).toEqual({ log: [{ c: 'x', t: 1, g: 3 }], status: [] })
   })
 })
 

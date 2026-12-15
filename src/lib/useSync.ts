@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ReviewEntry } from './types'
-import type { Settings } from './storage'
-import { mergeLogs } from './storage'
+import type { History, Settings } from './storage'
 import { sync } from './sync'
 
 export type SyncStatus =
@@ -13,18 +11,19 @@ export type SyncStatus =
 const PUSH_DEBOUNCE_MS = 3000
 
 /**
- * Syncs the review log with the Gist: on start, when the tab becomes visible again,
- * a few seconds after each review, and on demand.
+ * Syncs the history (reviews + suspend/snooze changes) with the Gist: on start, when the tab
+ * becomes visible again, a few seconds after each change, and on demand.
+ * `onMerged` receives the merged history; merge it into local state (entries may have been added meanwhile).
  */
 export function useSync(
-  log: ReviewEntry[],
-  setLog: (fn: (cur: ReviewEntry[]) => ReviewEntry[]) => void,
+  history: History,
+  onMerged: (merged: History) => void,
   settings: Settings,
   updateSettings: (patch: Partial<Settings>) => void,
 ) {
   const [status, setStatus] = useState<SyncStatus>({ kind: settings.gistToken ? 'syncing' : 'off' })
-  const logRef = useRef(log)
-  logRef.current = log
+  const historyRef = useRef(history)
+  historyRef.current = history
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const inFlight = useRef(false)
@@ -44,12 +43,13 @@ export function useSync(
     inFlight.current = true
     setStatus({ kind: 'syncing' })
     try {
-      const sent = logRef.current
+      const sent = historyRef.current
       const res = await sync(gistToken, gistId, sent)
       if (res.gistId !== gistId) updateSettings({ gistId: res.gistId })
-      setLog((cur) => mergeLogs(cur, res.log))
-      // Reviews made while the request was in flight still need pushing.
-      if (logRef.current.length > sent.length) again.current = true
+      onMerged({ log: res.log, status: res.status })
+      // Changes made while the request was in flight still need pushing.
+      const cur = historyRef.current
+      if (cur.log.length > sent.log.length || cur.status.length > sent.status.length) again.current = true
       setStatus({ kind: 'ok', at: Date.now(), pulled: res.pulled, pushed: res.pushed })
     } catch (e) {
       setStatus({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
@@ -61,7 +61,7 @@ export function useSync(
         timer.current = window.setTimeout(syncNow, PUSH_DEBOUNCE_MS)
       }
     }
-  }, [setLog, updateSettings])
+  }, [onMerged, updateSettings])
 
   const scheduleSync = useCallback(() => {
     if (!settingsRef.current.gistToken) return

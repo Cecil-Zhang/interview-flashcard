@@ -122,3 +122,11 @@ export const ChevronRightIcon = (p: P) => (
     <path d="m9 5 7 7-7 7" />
   </svg>
 )
+
+export const MoreIcon = (p: P) => (
+  <svg {...base(p)} fill="currentColor" stroke="none">
+    <circle cx="5.5" cy="12" r="1.9" />
+    <circle cx="12" cy="12" r="1.9" />
+    <circle cx="18.5" cy="12" r="1.9" />
+  </svg>
+)

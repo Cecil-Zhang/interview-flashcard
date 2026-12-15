@@ -93,3 +93,24 @@ export interface CardState {
   lastHash?: string
   reviewCount: number
 }
+
+// ---------- Suspend / snooze (stored and synced next to the review log) ----------
+
+/**
+ * One visibility change for a card. Kept separate from reviews so hiding a card never
+ * affects its SM-2 schedule. The latest entry per card wins.
+ */
+export interface StatusEntry {
+  /** card id */
+  c: string
+  /** timestamp (ms since epoch) */
+  t: number
+  /** suspend: not useful, hidden until restored. snooze: not learned yet, hidden until `u`. active: back in study. */
+  s: 'suspend' | 'snooze' | 'active'
+  /** Snooze end (ms). Absent: snoozed until turned back on. */
+  u?: number
+}
+
+export type CardStatus =
+  | { kind: 'suspended'; since: number }
+  | { kind: 'snoozed'; since: number; until?: number }

@@ -1,8 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import type { Card, CardState, Tag } from '../lib/types'
+import type { Card, CardState, CardStatus, Tag } from '../lib/types'
 import type { SearchDoc, Segment } from '../lib/search'
 import { search } from '../lib/search'
 import { formatDuration } from '../lib/scheduler'
+import { statusLabel } from '../lib/status'
+import { MoreButton } from './CardActions'
 import { TagChip } from './TagChip'
 import { DIFFICULTY_COLORS } from './FilterSheet'
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from './Icons'
@@ -11,14 +13,17 @@ interface Props {
   index: SearchDoc[]
   tags: Record<string, Tag>
   states: Map<string, CardState>
+  statuses: Map<string, CardStatus>
   now: number
   query: string
   onQueryChange: (q: string) => void
   selectedId: string | null
   onSelect: (id: string | null) => void
+  /** Open the snooze/suspend sheet for a card. */
+  onActions: (id: string) => void
 }
 
-export function SearchView({ index, tags, states, now, query, onQueryChange, selectedId, onSelect }: Props) {
+export function SearchView({ index, tags, states, statuses, now, query, onQueryChange, selectedId, onSelect, onActions }: Props) {
   const deferred = useDeferredValue(query)
   const results = useMemo(() => search(index, deferred), [index, deferred])
   const selected = selectedId ? index.find((d) => d.card.id === selectedId)?.card : undefined
@@ -35,8 +40,10 @@ export function SearchView({ index, tags, states, now, query, onQueryChange, sel
       <CardDetail
         card={selected}
         state={states.get(selected.id)}
+        status={statuses.get(selected.id)}
         tags={tags}
         now={now}
+        onActions={() => onActions(selected.id)}
         onBack={() => {
           onSelect(null)
           requestAnimationFrame(() => window.scrollTo({ top: scrollY.current }))
@@ -106,6 +113,7 @@ export function SearchView({ index, tags, states, now, query, onQueryChange, sel
                       </span>
                     )}
                     <span className="row-subtitle">
+                      {statuses.has(card.id) && <span className="status-tag">{statusLabel(statuses.get(card.id)!)}</span>}
                       {card.domain}
                       {card.tags.length > 0 && ` · ${card.tags.map((t) => tags[t]?.label ?? t).join(', ')}`}
                     </span>
@@ -130,18 +138,21 @@ function Highlighted({ segments }: { segments: Segment[] }) {
 }
 
 /** Read-only card view: browsing a card from search doesn't touch its schedule. */
-function CardDetail({ card, state, tags, now, onBack }: {
+function CardDetail({ card, state, status, tags, now, onBack, onActions }: {
   card: Card
   state: CardState | undefined
+  status: CardStatus | undefined
   tags: Record<string, Tag>
   now: number
   onBack: () => void
+  onActions: () => void
 }) {
   const [revealed, setRevealed] = useState(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return
+      if (document.querySelector('.sheet')) return
       if (e.key === 'Escape') onBack()
       else if (!revealed && (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault()
@@ -172,6 +183,8 @@ function CardDetail({ card, state, tags, now, onBack }: {
               {card.difficulty}
             </span>
           )}
+          {status && <span className="badge badge-gray">{statusLabel(status)}</span>}
+          <MoreButton onClick={onActions} />
         </div>
         <h2 className="question" dangerouslySetInnerHTML={{ __html: card.titleHtml }} />
         {card.questionHtml && <div className="md question-body" dangerouslySetInnerHTML={{ __html: card.questionHtml }} />}

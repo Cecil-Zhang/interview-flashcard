@@ -749,3 +749,66 @@ kbd {
   color: var(--tint);
 }
 .back-button svg { width: 22px; height: 22px; stroke-width: 2.4; }
+
+/* Snooze / suspend. */
+/* Pinned to the eyebrow's top-right corner so it never wraps onto its own line. */
+.eyebrow:has(> .more-button) { position: relative; padding-right: 34px; min-height: 22px; }
+.more-button {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--label-2);
+  transition: background 0.15s;
+}
+.more-button svg { width: 20px; height: 20px; }
+.more-button:hover { background: var(--fill); }
+.more-button:active { background: var(--fill-2); }
+.badge-gray { color: var(--label-2); background: var(--fill); }
+.status-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-2);
+  background: var(--fill);
+}
+.hidden-card { display: flex; min-width: 0; padding: 0; }
+.stats-hidden { margin: -16px 0 24px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 84px);
+  z-index: 40;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 18px;
+  border-radius: 999px;
+  background: rgba(40, 40, 42, 0.94);
+  color: #fff;
+  font-size: 15px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+  animation: toast-in 0.22s ease-out;
+  white-space: nowrap;
+}
+.toast-undo {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: #64d2ff;
+}
+.toast-undo:hover { background: rgba(255, 255, 255, 0.12); }
+@media (min-width: 768px) { .toast { bottom: 108px; } }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 10px); }
+}

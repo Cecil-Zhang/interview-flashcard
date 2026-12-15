@@ -3,9 +3,10 @@
  *
  * The user creates a personal access token with only the `gist` scope and pastes it into
  * Settings on each device. The token lives in that browser's localStorage only.
- * Sync = pull remote log, merge (append-only union), push if remote was missing entries.
+ * Sync = pull remote history, merge (append-only union of reviews and of status changes),
+ * push if remote was missing entries.
  */
-import type { ReviewEntry } from './types'
+import type { History } from './storage'
 import { mergeLogs, parseHistory, serializeHistory } from './storage'
 
 const API = 'https://api.github.com'
@@ -57,42 +58,45 @@ export async function findOrCreateGist(token: string): Promise<string> {
     body: JSON.stringify({
       description: DESCRIPTION,
       public: false,
-      files: { [FILE_NAME]: { content: serializeHistory([]) } },
+      files: { [FILE_NAME]: { content: serializeHistory({ log: [], status: [] }) } },
     }),
   })
   return created.id
 }
 
-async function pull(token: string, gistId: string): Promise<ReviewEntry[]> {
+const EMPTY: History = { log: [], status: [] }
+
+async function pull(token: string, gistId: string): Promise<History> {
   const gist = await gh<Gist>(token, `/gists/${gistId}`)
   const file = gist.files[FILE_NAME]
-  if (!file) return []
+  if (!file) return EMPTY
   let text = file.content ?? ''
   if (file.truncated && file.raw_url) {
     const res = await fetch(file.raw_url)
     if (!res.ok) throw new SyncError(`Could not download history (${res.status})`)
     text = await res.text()
   }
-  return text.trim() ? parseHistory(text) : []
+  return text.trim() ? parseHistory(text) : EMPTY
 }
 
-async function push(token: string, gistId: string, log: ReviewEntry[]): Promise<void> {
+async function push(token: string, gistId: string, history: History): Promise<void> {
   await gh(token, `/gists/${gistId}`, {
     method: 'PATCH',
-    body: JSON.stringify({ files: { [FILE_NAME]: { content: serializeHistory(log) } } }),
+    body: JSON.stringify({ files: { [FILE_NAME]: { content: serializeHistory(history) } } }),
   })
 }
 
-export interface SyncResult {
-  log: ReviewEntry[]
+export interface SyncResult extends History {
   gistId: string
   pulled: number
   pushed: number
 }
 
-export async function sync(token: string, gistId: string | undefined, local: ReviewEntry[]): Promise<SyncResult> {
+const size = (h: History) => h.log.length + h.status.length
+
+export async function sync(token: string, gistId: string | undefined, local: History): Promise<SyncResult> {
   let id = gistId ?? (await findOrCreateGist(token))
-  let remote: ReviewEntry[]
+  let remote: History
   try {
     remote = await pull(token, id)
   } catch (e) {
@@ -101,9 +105,9 @@ export async function sync(token: string, gistId: string | undefined, local: Rev
     id = await findOrCreateGist(token)
     remote = await pull(token, id)
   }
-  const merged = mergeLogs(local, remote)
-  const pulled = merged.length - local.length
-  const pushed = merged.length - remote.length
+  const merged: History = { log: mergeLogs(local.log, remote.log), status: mergeLogs(local.status, remote.status) }
+  const pulled = size(merged) - size(local)
+  const pushed = size(merged) - size(remote)
   if (pushed > 0) await push(token, id, merged)
-  return { log: merged, gistId: id, pulled, pushed }
+  return { ...merged, gistId: id, pulled, pushed }
 }

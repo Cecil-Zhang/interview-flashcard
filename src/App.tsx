@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import content from 'virtual:content'
-import type { Grade, ReviewEntry } from './lib/types'
+import type { Card, CardStatus, Grade, ReviewEntry, StatusEntry } from './lib/types'
 import { computeStates, formatDuration } from './lib/scheduler'
 import { buildQueue, filterCards, pickNext, pickPractice } from './lib/picker'
-import type { Settings } from './lib/storage'
-import { loadLog, loadSettings, mergeLogs, saveLog, saveSettings } from './lib/storage'
+import type { History, Settings } from './lib/storage'
+import { loadLog, loadSettings, loadStatus, mergeLogs, saveLog, saveSettings, saveStatus } from './lib/storage'
+import { computeStatuses, statusEntry, statusLabel } from './lib/status'
 import { useSync } from './lib/useSync'
 import { Flashcard } from './components/Flashcard'
 import { FilterSheet, countActive } from './components/FilterSheet'
@@ -12,6 +13,9 @@ import { StatsView } from './components/StatsView'
 import { SettingsView } from './components/SettingsView'
 import { SyncIndicator } from './components/SyncIndicator'
 import { SearchView } from './components/SearchView'
+import { CardActions } from './components/CardActions'
+import type { ToastData } from './components/Toast'
+import { Toast } from './components/Toast'
 import { buildIndex } from './lib/search'
 import type { SearchDoc } from './lib/search'
 import { CardsIcon, ChartIcon, CheckCircleIcon, FilterIcon, GearIcon, SearchIcon } from './components/Icons'
@@ -37,11 +41,23 @@ export default function App() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchSelected, setSearchSelected] = useState<string | null>(null)
+  const [statusLog, setStatusLogState] = useState<StatusEntry[]>(loadStatus)
+  /** Card whose snooze/suspend sheet is open. */
+  const [actionsFor, setActionsFor] = useState<string | null>(null)
+  const [toast, setToast] = useState<ToastData | null>(null)
 
   const setLog = useCallback((fn: (cur: ReviewEntry[]) => ReviewEntry[]) => {
     setLogState((cur) => {
       const next = fn(cur)
       if (next !== cur) saveLog(next)
+      return next
+    })
+  }, [])
+
+  const setStatusLog = useCallback((fn: (cur: StatusEntry[]) => StatusEntry[]) => {
+    setStatusLogState((cur) => {
+      const next = fn(cur)
+      if (next !== cur) saveStatus(next)
       return next
     })
   }, [])
@@ -54,7 +70,15 @@ export default function App() {
     })
   }, [])
 
-  const { status, syncNow, scheduleSync } = useSync(log, setLog, settings, updateSettings)
+  const history = useMemo<History>(() => ({ log, status: statusLog }), [log, statusLog])
+  const onMerged = useCallback(
+    (merged: History) => {
+      setLog((cur) => mergeLogs(cur, merged.log))
+      setStatusLog((cur) => mergeLogs(cur, merged.status))
+    },
+    [setLog, setStatusLog],
+  )
+  const { status, syncNow, scheduleSync } = useSync(history, onMerged, settings, updateSettings)
 
   // Tick so "Again" cards (due in 10 min) come back without a reload.
   useEffect(() => {
@@ -67,10 +91,13 @@ export default function App() {
   if (view === 'search') searchIndex.current ??= buildIndex(cards, tags)
 
   const states = useMemo(() => computeStates(log, scheduler), [log, scheduler])
+  const statuses = useMemo(() => computeStatuses(statusLog, now), [statusLog, now])
   const filtered = useMemo(() => filterCards(cards, settings.filters, tags), [cards, settings.filters, tags])
+  // Snoozed and suspended cards never come up in Study (due, new or practice).
+  const studyCards = useMemo(() => filtered.filter((c) => !statuses.has(c.id)), [filtered, statuses])
   const queue = useMemo(
-    () => buildQueue(filtered, states, tags, log, settings.newPerDay, now),
-    [filtered, states, tags, log, settings.newPerDay, now],
+    () => buildQueue(studyCards, states, tags, log, settings.newPerDay, now),
+    [studyCards, states, tags, log, settings.newPerDay, now],
   )
 
   // The card just answered, so the re-pick doesn't show it twice in a row.
@@ -78,10 +105,10 @@ export default function App() {
 
   // Keep the current card while it is still in scope; otherwise pick the next one.
   const current = useMemo(() => {
-    const keep = currentId ? filtered.find((c) => c.id === currentId) : undefined
+    const keep = currentId ? studyCards.find((c) => c.id === currentId) : undefined
     if (keep) return keep
-    return pickNext(queue, avoidId.current) ?? (practice ? pickPractice(filtered, states, avoidId.current) : null)
-  }, [currentId, filtered, queue, practice, states])
+    return pickNext(queue, avoidId.current) ?? (practice ? pickPractice(studyCards, states, avoidId.current) : null)
+  }, [currentId, studyCards, queue, practice, states])
 
   useEffect(() => {
     if ((current?.id ?? null) !== currentId) {
@@ -104,14 +131,52 @@ export default function App() {
     [current, setLog, scheduleSync],
   )
 
+  /** Snooze, suspend or restore a card (from Study, Search or Settings), with Undo. */
+  const setCardStatus = useCallback(
+    (id: string, next: CardStatus | undefined) => {
+      const prev = statuses.get(id)
+      const t = Date.now()
+      setStatusLog((cur) => [...cur, statusEntry(id, t, next)])
+      scheduleSync()
+      setNow(t)
+      if (next && id === currentId) {
+        avoidId.current = id
+        setCurrentId(null)
+        setRevealed(false)
+      }
+      setToast({
+        id: t,
+        text: next ? (next.kind === 'suspended' ? 'Card suspended' : statusLabel(next)) : 'Restored to Study',
+        onUndo: () => {
+          setStatusLog((cur) => [...cur, statusEntry(id, Math.max(Date.now(), t + 1), prev)])
+          scheduleSync()
+          setNow(Date.now())
+        },
+      })
+    },
+    [statuses, currentId, setStatusLog, scheduleSync],
+  )
+  const dismissToast = useCallback(() => setToast(null), [])
+  const closeActions = useCallback(() => setActionsFor(null), [])
+
+  const hidden = useMemo(
+    (): Array<{ card: Card; status: CardStatus }> =>
+      (cards as Card[])
+        .filter((c) => statuses.has(c.id))
+        .map((card) => ({ card, status: statuses.get(card.id)! }))
+        .sort((a, b) => b.status.since - a.status.since),
+    [cards, statuses],
+  )
+  const hiddenInScope = filtered.length - studyCards.length
+
   const nextDue = useMemo(() => {
     let min = Infinity
-    for (const c of filtered) {
+    for (const c of studyCards) {
       const s = states.get(c.id)
       if (s && s.due > now) min = Math.min(min, s.due)
     }
     return min
-  }, [filtered, states, now])
+  }, [studyCards, states, now])
 
   const activeFilters = countActive(settings.filters)
   const go = useCallback((v: View) => {
@@ -188,6 +253,11 @@ export default function App() {
               <button type="button" className="counter counter-plain" onClick={() => setFiltersOpen(true)}>
                 {activeFilters ? `${filtered.length} of ${cards.length} cards` : `${cards.length} cards`}
               </button>
+              {hiddenInScope > 0 && (
+                <button type="button" className="counter counter-plain" onClick={() => go('settings')}>
+                  <strong>{hiddenInScope}</strong> hidden
+                </button>
+              )}
             </div>
 
             {current ? (
@@ -205,6 +275,7 @@ export default function App() {
                   now={now}
                   onReveal={() => setRevealed(true)}
                   onGrade={grade}
+                  onActions={() => setActionsFor(current.id)}
                 />
               </>
             ) : (
@@ -222,6 +293,14 @@ export default function App() {
                     <p>Try removing some filters.</p>
                     <button type="button" className="btn btn-tinted" onClick={() => setFiltersOpen(true)}>
                       Edit Filters
+                    </button>
+                  </>
+                ) : studyCards.length === 0 ? (
+                  <>
+                    <h2>All matching cards are hidden</h2>
+                    <p>Every card that matches your filters is snoozed or suspended.</p>
+                    <button type="button" className="btn btn-tinted" onClick={() => go('settings')}>
+                      Manage Hidden Cards
                     </button>
                   </>
                 ) : (
@@ -243,26 +322,33 @@ export default function App() {
             index={searchIndex.current ?? []}
             tags={tags}
             states={states}
+            statuses={statuses}
             now={now}
             query={searchQuery}
             onQueryChange={setSearchQuery}
             selectedId={searchSelected}
             onSelect={setSearchSelected}
+            onActions={setActionsFor}
           />
         )}
-        {view === 'stats' && <StatsView cards={cards} tags={tags} states={states} log={log} now={now} />}
+        {view === 'stats' && <StatsView cards={cards} tags={tags} states={states} log={log} statuses={statuses} now={now} />}
         {view === 'settings' && (
           <SettingsView
             settings={settings}
-            log={log}
+            history={history}
+            hidden={hidden}
+            onRestore={(id) => setCardStatus(id, undefined)}
             syncStatus={status}
             onUpdate={updateSettings}
             onSyncNow={() => void syncNow()}
-            onImport={(entries) => {
-              setLog((cur) => mergeLogs(cur, entries))
+            onImport={(imported) => {
+              onMerged(imported)
               scheduleSync()
             }}
-            onReset={() => setLog(() => [])}
+            onReset={() => {
+              setLog(() => [])
+              setStatusLog(() => [])
+            }}
           />
         )}
       </main>
@@ -275,6 +361,15 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      <CardActions
+        open={actionsFor !== null}
+        status={actionsFor ? statuses.get(actionsFor) : undefined}
+        now={now}
+        onClose={closeActions}
+        onChange={(next) => actionsFor && setCardStatus(actionsFor, next)}
+      />
+      <Toast toast={toast} onDismiss={dismissToast} />
 
       <FilterSheet
         open={filtersOpen}

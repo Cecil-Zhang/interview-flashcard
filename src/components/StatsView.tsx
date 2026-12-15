@@ -1,4 +1,4 @@
-import type { Card, CardState, ReviewEntry, Tag } from '../lib/types'
+import type { Card, CardState, CardStatus, ReviewEntry, Tag } from '../lib/types'
 import { startOfDay } from '../lib/picker'
 
 interface Props {
@@ -6,6 +6,7 @@ interface Props {
   tags: Record<string, Tag>
   states: Map<string, CardState>
   log: ReviewEntry[]
+  statuses: Map<string, CardStatus>
   now: number
 }
 
@@ -27,7 +28,7 @@ function rateColor(rate: number): string {
   return rate >= 0.8 ? 'var(--green)' : rate >= 0.6 ? 'var(--orange)' : 'var(--red)'
 }
 
-export function StatsView({ cards, tags, states, log, now }: Props) {
+export function StatsView({ cards, tags, states, log, statuses, now }: Props) {
   const known = new Set(cards.map((c) => c.id))
   const seen = cards.filter((c) => states.has(c.id))
   const dueNow = seen.filter((c) => states.get(c.id)!.due <= now).length
@@ -54,6 +55,10 @@ export function StatsView({ cards, tags, states, log, now }: Props) {
     .sort((a, b) => b.s.lapses - a.s.lapses || a.s.ease - b.s.ease)
     .slice(0, 10)
 
+  const hiddenKnown = [...statuses].filter(([id]) => known.has(id))
+  const snoozed = hiddenKnown.filter(([, s]) => s.kind === 'snoozed').length
+  const suspended = hiddenKnown.length - snoozed
+
   const orphaned = new Set(log.filter((e) => !known.has(e.c)).map((e) => e.c)).size
 
   return (
@@ -66,6 +71,11 @@ export function StatsView({ cards, tags, states, log, now }: Props) {
         <Tile label="Cards seen" value={seen.length} sub={`of ${cards.length}`} color="var(--indigo)" />
         <Tile label="Mature (≥ 21 days)" value={mature} color="var(--purple)" />
       </div>
+      {snoozed + suspended > 0 && (
+        <p className="section-footer stats-hidden">
+          Hidden from Study: {snoozed} snoozed, {suspended} suspended. Manage them in Settings → Hidden Cards.
+        </p>
+      )}
 
       <section className="group">
         <h3 className="section-header">Recall by tag</h3>

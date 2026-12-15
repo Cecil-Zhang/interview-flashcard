@@ -3,6 +3,7 @@ import type { Card, CardState, Grade, SchedulerConfig, Tag } from '../lib/types'
 import { GRADE_LABELS, formatDuration, previewIntervals } from '../lib/scheduler'
 import { TagChip } from './TagChip'
 import { DIFFICULTY_COLORS } from './FilterSheet'
+import { MoreButton } from './CardActions'
 
 interface Props {
   card: Card
@@ -13,11 +14,13 @@ interface Props {
   now: number
   onReveal: () => void
   onGrade: (g: Grade) => void
+  /** Open the snooze/suspend sheet. */
+  onActions: () => void
 }
 
 const GRADES: Grade[] = [1, 2, 3, 4]
 
-export function Flashcard({ card, state, tags, scheduler, revealed, now, onReveal, onGrade }: Props) {
+export function Flashcard({ card, state, tags, scheduler, revealed, now, onReveal, onGrade, onActions }: Props) {
   const preview = previewIntervals(state, now, scheduler)
   const updated = state?.lastHash && state.lastHash !== card.hash
 
@@ -55,6 +58,7 @@ export function Flashcard({ card, state, tags, scheduler, revealed, now, onRevea
               Updated
             </span>
           )}
+          <MoreButton onClick={onActions} />
         </div>
 
         <h2 className="question" dangerouslySetInnerHTML={{ __html: card.titleHtml }} />
