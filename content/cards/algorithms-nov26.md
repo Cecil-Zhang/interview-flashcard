@@ -144,3 +144,12 @@ class Solution:
         
         return ans
 ```
+
+## 268. Missing Number
+<!-- tags: arrays | difficulty: medium -->
+Given an array nums containing n distinct numbers in the range [0, n], return the only number in the range that is missing from the array.
+
+### Answer
+- Use the original array as a hashset. nums[i] = nums[abs(i)] - n - 1 since there is 0
+- Use XOR. a xor b xor a = b.
+- Use Gauss' formula. n * (n + 1) / 2 - sum(nums)
