@@ -285,6 +285,7 @@ code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 6px; fo
 }
 
 .card {
+  position: relative;
   background: var(--surface);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow);
@@ -751,8 +752,9 @@ kbd {
 .back-button svg { width: 22px; height: 22px; stroke-width: 2.4; }
 
 /* Snooze / suspend. */
-/* Pinned to the eyebrow's top-right corner so it never wraps onto its own line. */
-.eyebrow:has(> .more-button) { position: relative; padding-right: 34px; min-height: 22px; }
+/* Pinned to the eyebrow's top-right corner so it never wraps onto its own line.
+   (A class rather than :has(), which iOS Safari only supports from 15.4.) */
+.eyebrow-actions { position: relative; padding-right: 34px; min-height: 22px; }
 .more-button {
   position: absolute;
   top: -4px;

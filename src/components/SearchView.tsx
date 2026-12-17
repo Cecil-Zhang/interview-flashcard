@@ -175,7 +175,7 @@ function CardDetail({ card, state, status, tags, now, onBack, onActions }: {
       </button>
 
       <article className="card">
-        <div className="eyebrow">
+        <div className="eyebrow eyebrow-actions">
           <span>{card.domain}</span>
           {card.difficulty && (
             <span className="difficulty" style={{ '--dot': DIFFICULTY_COLORS[card.difficulty] } as React.CSSProperties}>
