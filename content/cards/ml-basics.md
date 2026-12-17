@@ -316,7 +316,10 @@ Rule of thumb: random forest is a robust baseline; tuned gradient boosting typic
 <!-- tags: trees | difficulty: medium -->
 
 ### Answer
-Take $B$ identically distributed trees, each with variance $\sigma^2$ and pairwise correlation $\rho$. The variance of their average is:
+- **Bagging** (bootstrap aggregating) means training each decision tree on a random subset of the examples in the training set. In other words, each decision tree in the random forest is trained on a different subset of examples.
+  - Why? Force every tree to be different.
+
+- Take $B$ identically distributed trees, each with variance $\sigma^2$ and pairwise correlation $\rho$. The variance of their average is:
 
 $$
 \operatorname{Var}\Big(\frac{1}{B}\sum_{b=1}^{B} T_b\Big) = \frac{1}{B^2}\big(B\sigma^2 + B(B-1)\rho\sigma^2\big) = \rho\sigma^2 + \frac{1-\rho}{B}\sigma^2
@@ -327,6 +330,7 @@ $$
 - **Feature subsampling:** at each split, consider only $m$ random features, typically $m=\sqrt{p}$ for classification and $p/3$ for regression (`max_features`).
   - A smaller $m$ gives lower $\rho$, but each tree is weaker (higher $\sigma^2$ and bias).
   - Tune $m$ with OOB or cross-validation.
+  - Why? Assume there is one discrimitive feature (e.g. "isVIP"), without feature subsampling, then every tree will start splitting on this feature making them look similar, weaken the effect of lowering variance.
 - **Bias:** averaging doesn't change bias, which stays about that of one tree. So bagging uses deep, low-bias, high-variance trees.
 
 Bagging helps *unstable* learners, where small data changes move the model a lot: trees, neural nets. It does little for stable ones such as k-NN or linear regression.
