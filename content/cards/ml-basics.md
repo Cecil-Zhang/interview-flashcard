@@ -137,7 +137,47 @@ Adam converges fast with little tuning, and **AdamW** (decoupled weight decay) i
 <!-- difficulty: medium -->
 
 ### Answer
-During the initial steps of training, AdamW's second-moment estimate ($v_t$) has high variance due to limited gradient samples, causing erratic adaptive step sizes. Linear learning rate warm-up prevents early weight divergence while $v_t$ stabilizes.
+**Why:** early in training, AdamW's second-moment estimate ($v_t$) has high variance because it has seen only a few gradient samples, so its adaptive step sizes are erratic. Linear learning-rate warm-up keeps the weights from diverging early while $v_t$ stabilizes.
+- At step 1, bias correction gives $\hat v_1 = g_1^2$, so the update is $\eta \cdot g_1 / |g_1| = \eta \cdot \text{sign}(g_1)$. **Every** parameter moves by the full $\eta$, however small or noisy its gradient was.
+- Gradients at initialization are also unusually large and unrepresentative, especially in Post-LN transformers. Large steps from them can push activations into bad regions (attention softmax saturating, loss spikes, NaNs) that the model never recovers from.
+
+**How to do warm-up:**
+1. **Ramp linearly** from about 0 to the peak LR over $T_w$ steps, then hand off to the main decay schedule (cosine or linear):
+
+$$
+\eta_t = \begin{cases} \eta_{\max} \cdot \dfrac{t}{T_w} & t \le T_w \\[6pt] \eta_{\min} + \tfrac{1}{2}(\eta_{\max} - \eta_{\min})\left(1 + \cos\left(\pi \dfrac{t - T_w}{T - T_w}\right)\right) & t > T_w \end{cases}
+$$
+
+2. **Choose $T_w$:**
+   - The usual range is **1–10% of total steps**, or a fixed 1k–10k steps. The original Transformer used 4,000 steps; BERT used 10k of 1M.
+   - Rule of thumb for Adam: $T_w \approx \dfrac{2}{1 - \beta_2}$, i.e. about 2,000 steps for $\beta_2 = 0.999$. That is roughly how long $v_t$'s moving average needs to fill up.
+   - Use more warm-up for larger batches, higher peak LRs, deeper models, and Post-LN.
+3. **Step the scheduler every optimizer step**, not every epoch. Warm-up is measured in updates.
+
+```python
+from torch.optim.lr_scheduler import LambdaLR
+import math
+
+def lr_lambda(step):  # multiplier on the peak LR
+    if step < warmup_steps:
+        return step / warmup_steps
+    progress = (step - warmup_steps) / (total_steps - warmup_steps)
+    return 0.5 * (1 + math.cos(math.pi * progress))
+
+opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.1)
+sched = LambdaLR(opt, lr_lambda)
+# in the loop: loss.backward(); opt.step(); sched.step(); opt.zero_grad()
+```
+
+Hugging Face provides the same thing as `get_cosine_schedule_with_warmup(opt, warmup_steps, total_steps)`.
+
+**Variants and alternatives:**
+- **Inverse square root** (original Transformer): $\eta_t = d_{\text{model}}^{-0.5} \cdot \min(t^{-0.5},\ t \cdot T_w^{-1.5})$. It rises linearly, then decays as $1/\sqrt{t}$.
+- **RAdam** rectifies the variance of the adaptive term analytically, which removes most of the need for warm-up.
+- **Pre-LN transformers** are far less sensitive to warm-up than Post-LN, though it's still standard to use one.
+- **Batch-size warm-up** ramps the batch size instead of the LR, with a similar effect.
+
+**Signs you need more warm-up:** loss spikes or NaNs in the first few hundred steps, or the run diverging at a peak LR that works with a longer ramp.
 
 
 ## What happens if the learning rate is too high or too low, and how do you schedule it? {#learning-rate}

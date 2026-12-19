@@ -94,6 +94,47 @@ $$
 - **Training–serving consistency:** compute counts **point-in-time** in training. Otherwise the feature leaks the label, e.g. "user clicked this item" counted after the impression.
 - **Cold start:** new pairs have no history, so back off to coarser crosses (user × category instead of user × item) or to the item's prior.
 
+## How do you handle high-cardinality categorical features such as user IDs, item IDs, zip codes or URLs? {#high-cardinality-categorical}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Why it's hard**
+- **Size:** one-hot vectors have millions to billions of dimensions. Even a dense embedding table is huge: 1B IDs × 64 dims × 4 bytes = 256 GB.
+- **Long tail:** most values are rare, so their parameters barely train and overfit.
+- **Open vocabulary:** new values keep appearing at serving time, such as new items, new users or new URLs.
+
+**Techniques**
+- **Frequency threshold + OOV bucket:**
+  - Keep values seen at least $k$ times (or the top-$K$), and map the rest to a shared "other/unknown" value.
+  - Simple, but every tail value gets the same representation.
+- **Hashing trick:** map each value to `hash(value) mod B`, with a fixed number of buckets $B$.
+  - No vocabulary to maintain, fixed memory, and unseen values are handled automatically.
+  - The cost is collisions. With $n$ values, a given value shares a bucket with some other value with probability $\approx 1 - e^{-n/B}$, about 63% when $B = n$.
+  - Collisions mostly hurt rare values, because frequent values dominate their bucket's gradient.
+  - To reduce them, combine 2–3 hash functions per value (*hash embeddings*), or give frequent values their own rows and hash only the tail.
+- **Learned embeddings** (deep models): a dense $d \ll V$ vector per value.
+  - Rules of thumb for size: $d \approx V^{1/4}$, or fast.ai's $\min(600,\ 1.6\,V^{0.56})$.
+  - *Mixed-dimension* embeddings give frequent values more dimensions than rare ones.
+- **Compressing the table:**
+  - **QR trick:** split index $i$ into its quotient and remainder by $m$, $q = \lfloor i/m \rfloor$ and $r = i \bmod m$. Combine rows from two small tables: $e_i = E_Q[q] \odot E_R[r]$. Every ID gets a unique combination, with no collisions, using about $V/m + m$ rows instead of $V$.
+  - Also: tensor-train decomposition (TT-Rec), fp16/int8 quantization, and pruning rows that are never used.
+- **Encodings for tree and linear models:**
+  - **Target encoding:** a smoothed mean of the label per value. Compute it out-of-fold, or with CatBoost's ordered statistics, to avoid leaking the label.
+  - **Count / frequency encoding:** how often the value appears.
+  - **Hashed one-hot plus crosses:** for linear models.
+- **Use the hierarchy:** zip → city → state, URL → domain, item → category/brand. Feed in the coarse levels too, so rare values back off to well-trained parents.
+- **Replace IDs with content:** represent items by text, image or attribute features. These generalize to new and rare items (see `#embedding-cold-start`).
+
+**At industrial scale** (TorchRec, Monolith)
+- Shard embedding tables across GPUs or parameter servers.
+- Use sparse optimizers, which update only the rows touched in a batch.
+- Admit a new ID only after it has been seen $k$ times, and evict IDs that haven't been seen for a while.
+
+**How to choose:**
+- **Tree models:** target or count encoding.
+- **Linear models:** hashing plus feature crosses.
+- **Deep models:** embeddings, with thresholds or hashing to bound memory, plus hierarchy and content features for the tail.
+
 ## How do you handle the cold-start problem? {#cold-start}
 <!-- tags: recommendation-systems | difficulty: medium -->
 
@@ -109,6 +150,41 @@ $$
 - Borrow from similar items or the creator's historical performance.
 
 The general principle: rely on **content and context** features until enough **collaborative** signal exists.
+
+## How do you handle cold start for ID embeddings, when a new item or user has no trained embedding? {#embedding-cold-start}
+<!-- tags: recommendation-systems | difficulty: hard -->
+
+### Answer
+**The problem**
+- A new ID's embedding is random, zero or a shared OOV vector, so its scores are meaningless.
+- A badly scored item gets few impressions, so it collects little data and its embedding never trains. The rich get richer.
+- The system-level fixes (popular defaults, exploration) are in `#cold-start`. This card is about the embedding itself.
+
+**1. Start from a good initial vector, not a random one**
+- **Learned "new item" embedding:** use a default vector trained on recent or rare items, instead of random noise. A zero or mean initialization at least gives neutral scores.
+- **Borrow from neighbors:** start from the average embedding of items in the same category, or by the same creator or brand.
+- **Predict it from content (meta-embedding):**
+  - Train a small network $g$ that maps content features (text, image, category, price) to the *trained* ID embeddings of established items: minimize $\lVert g(\text{content}_i) - e_i \rVert^2$.
+  - For a new item, initialize $e_{\text{new}} = g(\text{content}_{\text{new}})$.
+
+**2. Make the model not depend on the ID alone**
+- **Combine ID and content:** $e = e_{\text{id}} + f(\text{content})$, or concatenate them. The content part works from the first impression.
+- **Gate by maturity:** $e = \alpha\, e_{\text{id}} + (1-\alpha)\, f(\text{content})$, with $\alpha = \frac{n}{n + k}$ for an item with $n$ interactions. Alternatively, feed "impression count" or "item age" as a feature, and the model learns how much to trust the ID.
+- **DropoutNet-style training:** randomly drop the ID embedding during training, so the model learns to score well from content alone.
+
+**3. Avoid user ID embeddings entirely**
+- Represent a user by their **interaction history**: pool or attend over the embeddings of items they've engaged with (as in YouTube's DNN recommender, or sequence models such as SASRec).
+- A new user is then served well after just a few clicks, and the same model handles new and existing users.
+- Context features (device, location, referral source) cover the very first request.
+
+**4. Help new IDs learn fast**
+- **Streaming / online training:** update embeddings within minutes, so a new item's vector trains during its first hours (e.g. ByteDance's Monolith).
+- **Per-row adaptive learning rates:** Adagrad/Adam take larger steps on rarely updated rows.
+- **Exploration traffic:** guaranteed impressions or bandits for new items, which supply the gradient updates in the first place.
+
+**5. Evaluate it separately**
+- Report metrics on a *new-item / new-user* slice. The overall metrics are dominated by warm IDs and hide cold-start regressions.
+- Split offline data by time, so the test set contains IDs that never appeared in training.
 
 ## Compare collaborative filtering and content-based filtering. {#collaborative-vs-content-based}
 <!-- tags: recommendation-systems | difficulty: easy -->

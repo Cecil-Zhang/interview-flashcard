@@ -679,3 +679,68 @@ for step, (x, y) in enumerate(loader):
 - **`clip_grad_norm_`** rescales all gradients together so the global L2 norm is at most `max_norm`. It returns the pre-clip norm, which is useful to log because spikes signal instability. Call it **after `backward`, before `step`**.
 - **Accumulation** simulates a larger batch when memory is limited. It doesn't reproduce BatchNorm statistics of the large batch.
 - **With DDP,** wrap the non-final micro-steps in `model.no_sync()` to skip redundant all-reduces.
+
+## Implement best-split of a simple decision tree {#implement-best-split-of-a-simple-decision-tree}
+<!-- difficulty: medium -->
+
+### Answer
+```python
+import numpy as np
+
+def impurity(counts, n, criterion="gini"):
+    """counts: 各类别的样本数, shape (C,);  n: 样本总数"""
+    p = counts / n
+    if criterion == "gini":
+        return 1.0 - np.sum(p ** 2)       # Gini = 1 - Σ p_k²
+    p = p[p > 0]                          # 避免 log(0)
+    return -np.sum(p * np.log2(p))        # Entropy = -Σ p_k log p_k
+
+
+def best_split(X, y, n_classes, criterion="gini", min_samples_leaf=1):
+    """
+    X: (n, d) 连续特征;  y: (n,) 取值 0..C-1 的整数标签
+    返回 (特征下标, 阈值, gain)；没有有效切分时返回 (None, None, 0.0)
+    """
+    n, d = X.shape
+    total = np.bincount(y, minlength=n_classes)   # 父节点的类别计数
+    parent = impurity(total, n, criterion)        # 只需算一次
+
+    best_gain, best_feat, best_thr = 0.0, None, None
+
+    for j in range(d):
+        # 1) 按特征 j 排序，标签跟着一起重排：O(n log n)
+        order = np.argsort(X[:, j])
+        xs, ys = X[order, j], y[order]
+
+        # 2) 初始状态：左边为空，所有样本都在右边
+        left = np.zeros(n_classes, dtype=int)
+        right = total.copy()              # 必须 copy，否则会改坏 total
+
+        # 3) 扫描切分点。i = 左边的样本数，左 = [0, i)，右 = [i, n)
+        #    i 从 1 到 n-1，保证两边都非空
+        for i in range(1, n):
+            c = ys[i - 1]                 # 刚从右边移到左边的样本
+            left[c] += 1                  # 计数更新只要 O(1)
+            right[c] -= 1
+
+            # 相同的特征值无法被阈值分开，跳过
+            # 注意：必须先更新计数再 continue，否则计数会漏
+            if xs[i] == xs[i - 1]:
+                continue
+
+            # 叶子样本数太少，跳过
+            if i < min_samples_leaf or n - i < min_samples_leaf:
+                continue
+
+            # 4) 子节点不纯度要按样本数加权
+            child = (i / n) * impurity(left, i, criterion) \
+                  + ((n - i) / n) * impurity(right, n - i, criterion)
+            gain = parent - child         # 用 entropy 时就是信息增益
+
+            if gain > best_gain + 1e-12:  # 容差用来防浮点误差
+                best_gain = gain
+                best_feat = j
+                best_thr = (xs[i - 1] + xs[i]) / 2   # 取相邻两值的中点
+
+    return best_feat, best_thr, best_gain
+```
