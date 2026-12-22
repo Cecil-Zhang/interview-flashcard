@@ -241,6 +241,57 @@ where $w$ is the negative sampling rate.
 
 Use offline evaluation to filter candidates and online A/B tests to decide; counterfactual evaluation (inverse propensity scoring) can bridge the gap.
 
+## Walk through how you would design an A/B test for a new ranking model. {#ab-test-design}
+<!-- tags: must-know | difficulty: medium -->
+
+### Answer
+1. **Hypothesis and launch criteria, written before the test:** e.g. "watch time per user +1%, with no regression in latency or crashes."
+2. **Randomization unit:** usually the **user**, so the experience is consistent and long-term metrics (retention) can be measured. Session or request level gives more samples but mixes experiences. Use clusters or regions when there is interference (social networks, shared ad budgets, marketplaces).
+3. **Metrics:**
+   - **Primary (OEC):** the one metric that decides the launch, e.g. watch time per user.
+   - **Secondary:** explain the result (CTR, likes, diversity).
+   - **Guardrails:** must not get worse (p99 latency, crash rate, unsubscribes, revenue).
+   - **Counter-metrics:** catch gaming, e.g. CTR up but quick bounces up too.
+4. **Sample size** from the baseline variance and the minimum detectable effect (MDE), at α = 0.05 and power 0.8.
+5. **Duration:** at least one or two **full weeks** to cover weekly cycles; watch the daily effect for novelty and primacy effects. Don't stop early just because it's significant.
+6. **Ramp-up:** 1% → 5% → 20% → 50%. Small steps catch bugs and guardrail regressions; 50/50 maximizes power.
+7. **Before analyzing:** check for sample ratio mismatch (SRM). Then analyze with confidence intervals; use the delta method for ratio metrics and CUPED to reduce variance.
+
+Before the A/B test, run the model in **shadow mode** to check latency and the prediction distribution. Keep a long-term **holdout** to measure cumulative effects.
+
+## How do you estimate the sample size for an A/B test? Where does n ≈ 16σ²/δ² come from? {#ab-test-sample-size}
+<!-- tags: probability | difficulty: medium -->
+
+### Answer
+Compare means with $D = \bar X_T - \bar X_C$. With $n$ per group, $\mathrm{Var}(D) = 2\sigma^2/n$, so $SE = \sqrt{2\sigma^2/n}$.
+
+- **α = 0.05 (two-sided):** reject when $D > 1.96\,SE$.
+- **Power 0.8:** if the true effect is $\delta$, $D$ must exceed that threshold 80% of the time, so the threshold sits $0.84\,SE$ below $\delta$.
+
+$$\delta = (1.96 + 0.84)\,SE \;\Rightarrow\; n = \frac{2(2.8)^2\sigma^2}{\delta^2} \approx \frac{16\,\sigma^2}{\delta^2}$$
+
+The effect must be about **2.8× the noise**. Other settings change the constant: power 0.9 gives about 21.
+
+**Example:** CTR 5%, detect a 2% relative lift (δ = 0.001). For independent Bernoulli samples $\sigma^2 = p(1-p) = 0.0475$, so n ≈ 760,000 **independent samples** per group.
+
+**Key intuitions:**
+- Halving the MDE needs **4×** the samples.
+- With user-level randomization and an impression-level CTR, impressions from the same user are correlated, so $p(1-p)$ underestimates the variance. Estimate σ² from historical data with the **delta method** (or from an A/A test).
+- Reduce the needed sample with variance reduction (CUPED) or more sensitive methods (interleaving for rankers).
+
+## How do you interpret A/B test results and make a launch decision? {#ab-test-decision}
+<!-- difficulty: medium -->
+
+### Answer
+- **Report the confidence interval**, not just the p-value: it shows both the size of the effect and its uncertainty.
+- **The p-value** is the probability of a difference at least this large *if the true effect were zero*, not the probability that the change does nothing.
+- **Significant but tiny:** ask whether it matters in practice and whether it is worth the cost of serving and maintaining a more complex model.
+- **Not significant ≠ no effect:** the test may be underpowered. Look at what effect sizes the interval rules out.
+- **Primary up, guardrail down** (e.g. latency): decide with the tradeoff agreed **before** the test.
+- **Different results by segment:** a targeted launch is possible, but beware of false positives from many comparisons; confirm with a follow-up test.
+- **Too good to be true** (Twyman's law): check for bugs, logging problems and SRM first.
+- **Short-term vs long-term:** a lift in clicks can hurt retention later. Use a long-term holdout to measure cumulative impact.
+
 ## What is training–serving skew, and how does a feature store help? {#training-serving-skew}
 <!-- difficulty: medium -->
 
