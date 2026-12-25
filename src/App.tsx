@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import content from 'virtual:content'
 import type { Card, CardStatus, Grade, ReviewEntry, StatusEntry } from './lib/types'
 import { computeStates, formatDuration } from './lib/scheduler'
-import { buildQueue, filterCards, pickNext, pickPractice } from './lib/picker'
+import type { StudyMode } from './lib/picker'
+import { buildQueue, filterCards, firstSeenToday, pickNext, pickPractice } from './lib/picker'
 import type { History, Settings } from './lib/storage'
 import { loadLog, loadSettings, loadStatus, mergeLogs, saveLog, saveSettings, saveStatus } from './lib/storage'
 import { computeStatuses, statusEntry, statusLabel } from './lib/status'
@@ -100,6 +101,10 @@ export default function App() {
     [studyCards, states, tags, log, settings.newPerDay, now],
   )
 
+  const mode = settings.studyMode
+  // Practice ("nothing left, drill the weakest") only applies to the mixed mode.
+  const practicing = practice && mode === 'mixed'
+
   // The card just answered, so the re-pick doesn't show it twice in a row.
   const avoidId = useRef<string | undefined>(undefined)
 
@@ -107,8 +112,22 @@ export default function App() {
   const current = useMemo(() => {
     const keep = currentId ? studyCards.find((c) => c.id === currentId) : undefined
     if (keep) return keep
-    return pickNext(queue, avoidId.current) ?? (practice ? pickPractice(studyCards, states, avoidId.current) : null)
-  }, [currentId, studyCards, queue, practice, states])
+    return (
+      pickNext(queue, avoidId.current, mode) ?? (practicing ? pickPractice(studyCards, states, avoidId.current) : null)
+    )
+  }, [currentId, studyCards, queue, mode, practicing, states])
+
+  /** Switch between due-only, new-only and mixed. Drops the current card if it isn't in the new pool. */
+  const setMode = useCallback(
+    (m: StudyMode) => {
+      if (m === mode) return
+      updateSettings({ studyMode: m })
+      avoidId.current = undefined
+      setCurrentId(null)
+      setRevealed(false)
+    },
+    [mode, updateSettings],
+  )
 
   useEffect(() => {
     if ((current?.id ?? null) !== currentId) {
@@ -177,6 +196,18 @@ export default function App() {
     }
     return min
   }, [studyCards, states, now])
+  // In "new" mode: when the next repeat of a card first learned today comes back.
+  const nextLearning = useMemo(() => {
+    const seen = firstSeenToday(log, now)
+    let min = Infinity
+    for (const c of studyCards) {
+      const s = states.get(c.id)
+      // Only same-session repeats (Again/Hard), not the card's next regular review.
+      if (s && seen.has(c.id) && s.drill && s.due > now && s.due < s.scheduledDue) min = Math.min(min, s.due)
+    }
+    return min
+  }, [studyCards, states, log, now])
+  const unseenCount = useMemo(() => studyCards.filter((c) => !states.has(c.id)).length, [studyCards, states])
 
   const activeFilters = countActive(settings.filters)
   const go = useCallback((v: View) => {
@@ -244,12 +275,17 @@ export default function App() {
         {view === 'study' && (
           <>
             <div className="counters">
-              <span className="counter counter-green">
-                <strong>{queue.due.length}</strong> due
-              </span>
-              <span className="counter counter-blue">
-                <strong>{queue.fresh.length}</strong> new
-              </span>
+              <div className="segmented study-mode" role="group" aria-label="Study mode">
+                <button type="button" className={mode === 'mixed' ? 'is-active' : ''} onClick={() => setMode('mixed')}>
+                  All
+                </button>
+                <button type="button" className={mode === 'due' ? 'is-active' : ''} onClick={() => setMode('due')}>
+                  Due <strong className="count-green">{queue.due.length}</strong>
+                </button>
+                <button type="button" className={mode === 'new' ? 'is-active' : ''} onClick={() => setMode('new')}>
+                  New <strong className="count-blue">{queue.fresh.length}</strong>
+                </button>
+              </div>
               <button type="button" className="counter counter-plain" onClick={() => setFiltersOpen(true)}>
                 {activeFilters ? `${filtered.length} of ${cards.length} cards` : `${cards.length} cards`}
               </button>
@@ -262,7 +298,7 @@ export default function App() {
 
             {current ? (
               <>
-                {practice && !queue.due.length && !queue.fresh.length && (
+                {practicing && !queue.due.length && !queue.fresh.length && (
                   <p className="banner">Practice mode · nothing is due, so you're drilling your weakest cards.</p>
                 )}
                 <Flashcard
@@ -302,6 +338,33 @@ export default function App() {
                     <button type="button" className="btn btn-tinted" onClick={() => go('settings')}>
                       Manage Hidden Cards
                     </button>
+                  </>
+                ) : mode === 'due' ? (
+                  <>
+                    <CheckCircleIcon className="empty-icon" />
+                    <h2>No reviews due</h2>
+                    {Number.isFinite(nextDue) && <p>Next review is due in {formatDuration(nextDue - now)}.</p>}
+                    {queue.fresh.length > 0 && (
+                      <button type="button" className="btn btn-tinted" onClick={() => setMode('new')}>
+                        Learn {queue.fresh.length} New Cards
+                      </button>
+                    )}
+                  </>
+                ) : mode === 'new' ? (
+                  <>
+                    <CheckCircleIcon className="empty-icon" />
+                    <h2>{unseenCount > 0 ? 'Daily new-card limit reached' : 'No new cards left'}</h2>
+                    <p>
+                      {unseenCount > 0
+                        ? `${unseenCount} unseen cards remain. Raise "New cards per day" in Settings to keep going.`
+                        : 'You have seen every card that matches your filters.'}
+                      {Number.isFinite(nextLearning) && ` A card you're learning comes back in ${formatDuration(nextLearning - now)}.`}
+                    </p>
+                    {queue.due.length > 0 && (
+                      <button type="button" className="btn btn-tinted" onClick={() => setMode('due')}>
+                        Review {queue.due.length} Due Cards
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>

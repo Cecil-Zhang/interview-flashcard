@@ -199,6 +199,78 @@ The general principle: rely on **content and context** features until enough **c
 
 **Hybrid** systems combine both. Modern deep recommenders feed IDs (the collaborative signal) and content features into the same model.
 
+## Compare neighborhood methods and latent factor methods in collaborative filtering. Why is item-based CF more common than user-based CF? {#cf-neighborhood-vs-latent-factor}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Neighborhood (memory-based) methods** compute similarities directly from the interaction matrix; no parameters are learned.
+- **User-based CF:** find the K users most similar to the target user and recommend what they liked.
+- **Item-based CF** (Amazon, 2003): items are similar if many of the same users liked both; recommend items similar to the user's history:
+
+$$\hat r_{ui} = \frac{\sum_{j \in N(i) \cap I_u} \mathrm{sim}(i,j)\, r_{uj}}{\sum_j |\mathrm{sim}(i,j)|}$$
+
+- Similarity: cosine, Pearson or Jaccard, with a penalty for popular items (otherwise everything looks similar to them).
+
+**Why item-based wins in practice:** there are usually far more users than items, and item–item relationships are more stable than user tastes, so the similarity table can be **precomputed offline** and looked up at serving time. It is still a common retrieval source (item-to-item); Alibaba's Swing is a variant.
+
+**Latent factor (model-based) methods** learn a k-dimensional vector for every user and item (matrix factorization), so that the dot product predicts preference.
+
+| | Neighborhood | Latent factor |
+|---|---|---|
+| Model | No parameters; similarity lookup | Learned user and item vectors |
+| Captures | Local, direct co-occurrence | Global, latent patterns |
+| Sparse data | Weak (few co-raters) | Better |
+| Explainability | Strong ("bought A, also bought B") | Weak |
+| Typical use | Item-to-item retrieval | Embedding retrieval with ANN |
+
+Both suffer from cold start because they use only interaction data.
+
+## Explain matrix factorization for recommendation, including how to train it and how to handle implicit feedback. {#matrix-factorization}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+Factor the sparse user–item matrix as $R \approx PQ^\top$. Prediction with biases:
+
+$$\hat r_{ui} = \mu + b_u + b_i + p_u^\top q_i$$
+
+$\mu$ is the global mean, $b_u$ and $b_i$ capture users who rate high and items that are popular, and $p_u, q_i$ are the latent vectors.
+
+**Loss**, over **observed entries only** (the missing entries are unknown, not zero), with L2 regularization against overfitting the sparse data:
+
+$$\min \sum_{(u,i)\,\in\,\text{observed}} (r_{ui} - \hat r_{ui})^2 + \lambda\left(\|p_u\|^2 + \|q_i\|^2 + b_u^2 + b_i^2\right)$$
+
+**Optimization:**
+- **SGD:** update per example; simple and flexible.
+- **ALS:** fix $Q$ and solve for $P$ in closed form, then swap. Easy to parallelize (Spark MLlib).
+
+**Implicit feedback** (clicks, views; no ratings, no explicit negatives):
+- **Weighted MF** (Hu, Koren and Volinsky, 2008): treat every entry as a sample, preference 1 if there was an interaction and 0 otherwise, weighted by a **confidence** that grows with interaction strength. ALS makes the full matrix tractable.
+- **BPR:** optimize **ranking** instead of scores: an interacted item should score higher than a sampled non-interacted one. This pairwise loss with negative sampling is the template for many later retrieval models.
+
+**Limits:** IDs only, so new users and items have no vectors (cold start), and no side features or context. Adding features leads to factorization machines and two-tower models.
+
+## How did recommendation models evolve from matrix factorization to deep learning, and where does each algorithm sit in the funnel? {#recsys-algorithm-evolution}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**The evolution:**
+1. **Matrix factorization:** user and item vectors learned from IDs only; the score is a dot product.
+2. **Factorization machines** (Rendle, 2010): every feature gets a latent vector and pairwise interactions are dot products. With only user and item IDs it reduces to MF; adding content and context features unifies collaborative and content-based signals.
+3. **Two-tower model = MF with features:** the user tower takes the ID, history, demographics and context; the item tower takes the ID and content features. It keeps the collaborative signal, eases cold start through content features, and still scores with a dot product, so ANN retrieval works.
+4. **Deep ranking models:** the towers interact only at the final dot product, so fine-grained feature crosses are impossible. Ranking scores far fewer candidates, so it can afford heavier models: LR → GBDT+LR → Wide & Deep → DeepFM → DCN-v2 / DLRM, often multi-task (MMoE).
+5. **Sequence and generative models:** model the ordered history (SASRec, DIN's attention over history, TIGER, HSTU).
+
+**Where each sits:**
+
+| Stage | Typical algorithms |
+|---|---|
+| Retrieval (several sources in parallel) | Item-based CF, two-tower + ANN, content similarity, graph-based, trending and fresh items, follows |
+| Pre-ranking | Lightweight two-tower or a distilled small model |
+| Ranking | GBDT or deep CTR models, multi-task |
+| Re-ranking | Diversity (MMR, DPP), business rules, bandit exploration |
+
+Classic methods aren't obsolete: item-based CF and content retrieval are still common retrieval sources.
+
 ## Design a click-through rate (CTR) prediction model for ads. {#ctr-prediction-calibration}
 <!-- tags: recommendation-systems | difficulty: hard -->
 

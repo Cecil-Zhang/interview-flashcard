@@ -4,6 +4,9 @@
  *   2. New cards — up to the daily new-card limit. Higher tag weight first, then shuffled
  *      across all files with a seed that changes daily (same order on every device that day).
  *   3. Nothing left — null (the UI offers "practice anyway", which picks the weakest cards).
+ *
+ * The study mode can restrict this to one pool: 'due' (reviews only) or 'new' (learn new
+ * cards only — plus same-day repeats of cards first seen today, so "Again" still comes back).
  */
 import type { Card, CardState, ReviewEntry, Tag } from './types'
 
@@ -73,19 +76,28 @@ export function startOfDay(now: number): number {
   return d.getTime()
 }
 
-/** Number of distinct cards first seen today (counts against the daily new-card limit). */
-export function newCardsToday(log: ReviewEntry[], now: number): number {
+/** Ids of cards whose first-ever review was today (they count against the daily new-card limit). */
+export function firstSeenToday(log: ReviewEntry[], now: number): Set<string> {
   const today = startOfDay(now)
   const firstSeen = new Map<string, number>()
   for (const e of log) firstSeen.set(e.c, Math.min(firstSeen.get(e.c) ?? Infinity, e.t))
-  let n = 0
-  for (const t of firstSeen.values()) if (t >= today) n++
-  return n
+  const out = new Set<string>()
+  for (const [id, t] of firstSeen) if (t >= today) out.add(id)
+  return out
 }
+
+/** Number of distinct cards first seen today (counts against the daily new-card limit). */
+export function newCardsToday(log: ReviewEntry[], now: number): number {
+  return firstSeenToday(log, now).size
+}
+
+export type StudyMode = 'mixed' | 'due' | 'new'
 
 export interface Queue {
   due: Card[]
   fresh: Card[]
+  /** Due cards first seen today: "Again"/"Hard" repeats while learning new cards. A subset of `due`. */
+  learning: Card[]
 }
 
 export function buildQueue(
@@ -109,17 +121,24 @@ export function buildQueue(
     .sort((a, b) => b.score - a.score)
     .map((x) => x.c)
 
-  const remainingNew = Math.max(0, newPerDay - newCardsToday(log, now))
+  const seenToday = firstSeenToday(log, now)
+  const learning = due.filter((c) => seenToday.has(c.id))
+  const remainingNew = Math.max(0, newPerDay - seenToday.size)
   const fresh = orderNewCards(
     cards.filter((c) => !states.has(c.id)),
     tags,
     now,
   ).slice(0, remainingNew)
-  return { due, fresh }
+  return { due, fresh, learning }
 }
 
-export function pickNext(queue: Queue, avoidId?: string): Card | null {
-  const pool = queue.due.length ? queue.due : queue.fresh
+export function pickNext(queue: Queue, avoidId?: string, mode: StudyMode = 'mixed'): Card | null {
+  const pool =
+    mode === 'due'
+      ? queue.due
+      : mode === 'new'
+        ? queue.learning.length ? queue.learning : queue.fresh
+        : queue.due.length ? queue.due : queue.fresh
   if (!pool.length) {
     return null
   }

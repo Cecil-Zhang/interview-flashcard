@@ -271,9 +271,15 @@ code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 6px; fo
   background: var(--fill);
 }
 .counter strong { font-weight: 600; font-variant-numeric: tabular-nums; }
-.counter-green strong { color: var(--green); }
-.counter-blue strong { color: var(--blue); }
 .counter-plain:hover { background: var(--fill-2); }
+.study-mode button {
+  min-width: 0;
+  padding: 5px 12px;
+  font-size: 14px;
+}
+.study-mode strong { font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 2px; }
+.study-mode .count-green { color: var(--green); }
+.study-mode .count-blue { color: var(--blue); }
 
 .banner {
   margin: 0 0 12px;
