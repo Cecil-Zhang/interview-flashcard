@@ -592,9 +592,9 @@ Check for negative transfer by comparing each head with a single-task model.
 <!-- tags: recommendation-systems | difficulty: medium -->
 
 ### Answer
-- **Weighted sum:** score = w₁·P(click) + w₂·P(like) + w₃·E[watch time] − w₄·P(skip).
-- **Weighted product:** score = Π pᵢ^wᵢ, more robust to differences in scale between heads.
-- **Expected value:** in ads, score = pCTR × pCVR × bid, the expected revenue.
+- **Weighted sum:** $score = w_1·P(click) + w_2·P(like) + w_3·E[watch time] − w_4·P(skip)$.
+- **Weighted product:** $score = \prod p_i^{w_i}$, more robust to differences in scale between heads.
+- **Expected value:** in ads, $score = pCTR × pCVR × bid$, the expected revenue.
 
 **Setting the weights:** they encode business tradeoffs, so there is no offline optimum. Tune them with online A/B tests; large systems search them automatically (e.g. Bayesian optimization).
 
