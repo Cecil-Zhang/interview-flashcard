@@ -613,3 +613,117 @@ Check for negative transfer by comparing each head with a single-task model.
 **Combining losses:** total loss = Σ wᵢ·Lᵢ.
 - Normalize for scale first (BCE and MSE can differ by orders of magnitude); heavy-tailed targets such as watch time are often log-transformed.
 - Hand-tuned weights are common; automatic options include uncertainty weighting (Kendall et al., 2018), GradNorm (balances gradient magnitudes) and PCGrad (removes conflicting gradient components).
+
+## Why does watch time in video recommendation need special modeling? {#video-watch-time-challenges}
+<!-- tags: recommendation-systems, must-know | difficulty: easy -->
+
+### Answer
+1. **Hard label distribution:** **zero-inflated** (many impressions are skipped or never played, $t = 0$) and **heavy-tailed**, so MSE is dominated by outliers. It is roughly bounded by the video length, but loops and replays can exceed it.
+2. **Duration bias (the core issue):** absolute watch time favors **long** videos; completion rate favors **short** ones. Optimizing either one pushes the feed to an extreme, and the model learns "duration" instead of user interest.
+3. **Different feedback form:** in full-screen, autoplay feeds there is no click; watch behavior (watch time, completion, fast skips, replays) *is* the main feedback, so positives and negatives must be designed from it.
+4. **It is the business metric:** total time spent and retention are the platform's north-star metrics, so it can't be reduced to a simple binary label.
+5. **Scale mismatch in fusion:** a continuous duration and a probability such as CTR live on different scales, so the term must be calibrated or normalized before it enters the ranking score.
+
+## How does YouTube's weighted logistic regression predict watch time? What are its assumptions and pitfalls? {#watch-time-weighted-lr}
+<!-- tags: recommendation-systems | difficulty: hard -->
+
+### Answer
+Turn regression into classification. Let $z$ be the logit and $p = \sigma(z)$. **Clicked** impressions are positives weighted by watch time $T_i$; **unclicked** impressions are negatives with weight 1:
+
+$$
+\mathcal{L} = -\sum_{i \in \text{clicked}} T_i \log p_i \;-\; \sum_{i \in \text{unclicked}} \log(1 - p_i)
+$$
+
+The learned odds are
+
+$$
+\frac{p}{1-p} = e^{z} = \frac{\sum_i T_i}{N - k} = \frac{\mathbb{E}[T]}{1 - P} \approx \mathbb{E}[T]\,(1 + P),
+$$
+
+where $k$ of $N$ impressions were clicked and $P = k/N$. When CTR $P$ is small, $e^{z} \approx \mathbb{E}[T]$, so at serving time use $\hat t = e^{z}$.
+
+**An exactly unbiased variant:** give *every* impression a negative weight of 1 and a positive weight of $t$ (0 if unclicked):
+
+$$
+\mathcal{L} = -\sum_i \big[t_i \log p_i + \log(1 - p_i)\big]
+\quad\Rightarrow\quad
+\frac{p}{1-p} = \mathbb{E}[t]
+$$
+
+(For a constant $p$, setting the derivative to zero gives $\mathbb{E}[t]/p = 1/(1-p)$.)
+
+**Pitfall, the soft-label version** $y = \frac{t}{1+t}$ with plain cross-entropy: $e^{z} = t$ holds per sample, but the model learns $\mathbb{E}[y]$, and because $\frac{t}{1+t}$ is concave,
+
+$$
+\frac{\mathbb{E}[y]}{1 - \mathbb{E}[y]} \neq \mathbb{E}[t].
+$$
+
+On zero-inflated, heavy-tailed data the gap can be huge (e.g. $\mathbb{E}[t] \approx 9.9$ but $e^{z} \approx 0.4$): still rank-correlated, but not calibrated, which hurts score fusion.
+
+**Limit:** it needs "impressed but not clicked" negatives. Full-screen autoplay feeds have no click, so use other labels there (fast skips, effective views, duration-normalized quantiles).
+
+## What is duration bias in watch-time prediction, and how do you correct it? {#duration-bias-debiasing}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Duration bias:** video length affects both the label and exposure. Long videos get more absolute watch time and short videos a higher completion rate, regardless of how much the user likes them. Training on logs from a watch-time-optimized system **amplifies** it (a feedback loop).
+
+**Fix 1: normalize completion by duration.** Fit the baseline completion rate as a function of duration, $f(d)$, and use the relative value in fusion:
+
+$$
+\tilde p_{\text{complete}} = \frac{\hat p_{\text{complete}}}{f(d)}
+$$
+
+**Fix 2: duration-grouped quantiles (D2Q, Kuaishou, KDD 2022).** Split videos into $G$ duration groups. Within group $g$, replace watch time by its quantile, $q = F_g(t)$, where $F_g$ is that group's empirical CDF. Train the model to predict $\hat q$, then map back if a duration is needed:
+
+$$
+\hat t = F_g^{-1}(\hat q)
+$$
+
+"Watched more than 80% of users who watched similar-length videos" is comparable across short and long videos.
+
+**Also:** bucket watch time and use (ordinal) classification instead of regression (e.g. TPM, CREAD); keep duration as an input feature; evaluate per duration bucket; monitor the duration distribution of what gets shown.
+
+## How do you model the completion rate of a video, and why can't the raw prediction go straight into the ranking score? {#completion-rate-modeling}
+<!-- tags: recommendation-systems | difficulty: easy -->
+
+### Answer
+- **Regression on the play ratio:** label $y = t / d$ (watched 4 of 10 minutes gives $y = 0.4$), trained with cross-entropy on the soft label:
+
+$$
+\mathcal{L} = -\big[y \log p + (1-y)\log(1-p)\big]
+$$
+
+  Output $p = 0.73$ means "expected to watch 73%".
+- **Binary classification:** define completion with a threshold, e.g. positive if $t/d > 0.8$. Output $p = 0.73$ means $\mathbb{P}(t/d > 0.8) = 0.73$.
+
+**Why not use it directly:** short videos are completed far more often, so raw completion systematically favors short videos and penalizes long ones. Divide by the duration baseline first: $\tilde p = \hat p / f(d)$ (see duration bias).
+
+## In a video recommendation system design, how do you design the labels, model heads, score fusion and evaluation around watch time? {#video-recsys-watch-time-design}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Clarify first:** full-screen autoplay (no click) or click-to-play? Short or long videos? The answer decides the labels.
+
+**Labels:** watch time; **effective view** (more than $N$ seconds or $x\%$); completion; **fast skip** (e.g. under 3 s, a negative); likes, shares, follows; click only in click-to-play products. Clean noise from background play, loops and autoplay.
+
+**Features:** video **duration** (key feature and the source of bias), the user's historical watch ratio, and preferences by duration bucket.
+
+**Model:** a multi-task ranker (e.g. MMoE) with heads for click, watch time, completion, fast skip and engagement. Watch-time head: a baseline of regression on $\log(1+t)$ or weighted logistic regression; better, duration-grouped quantiles or bucketed classification. In click-to-play products, mask the watch-time loss to played impressions (or use weighted LR).
+
+**Fusion:** debias before combining, then tune the weights with A/B tests:
+
+$$
+\text{score} = w_1\,\hat q_{\text{watch}} + w_2\,\frac{\hat p_{\text{complete}}}{f(d)} + w_3\,\hat p_{\text{engage}} - w_4\,\hat p_{\text{skip}}
+$$
+
+**Evaluation:**
+- Offline, use **XAUC**, the fraction of pairs whose predicted watch-time order matches the true order:
+
+$$
+\text{XAUC} = \frac{1}{|\mathcal{P}|}\sum_{(i,j) \in \mathcal{P}:\, t_i > t_j} \mathbb{1}\big[\hat t_i > \hat t_j\big]
+$$
+
+  Report it **per duration bucket** too, so the model can't win just by learning "long videos get long watch times".
+- Online: time spent per user and retention as primary metrics; engagement and negative-feedback rates as guardrails.
+- Monitor the duration distribution of impressions and the traffic share of short-video creators.
