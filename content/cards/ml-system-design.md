@@ -135,6 +135,153 @@ $$
 - **Linear models:** hashing plus feature crosses.
 - **Deep models:** embeddings, with thresholds or hashing to bound memory, plus hierarchy and content features for the tail.
 
+## What categories of features do you use in an ML system design, for example a recommender, ads or search system? {#mlsd-feature-categories}
+<!-- tags: recommendation-systems, must-know | difficulty: easy -->
+
+### Answer
+| Category | Examples | Used in |
+|---|---|---|
+| **User profile** | user ID, age bucket, gender, country, language, device, account age, membership | user tower, ranker |
+| **User behavior (sequence)** | last $N$ clicked/watched/bought items, search queries, with timestamps and actions | user tower, ranker (attention) |
+| **Item / content** | item ID, category, brand, creator, price, duration, text and image embeddings, upload age | item tower, ranker; key for cold start |
+| **Statistics (counters)** | item CTR, views, like rate over 1h/1d/7d; user's activity level and average CTR | both sides, ranker |
+| **User–item cross** | user's CTR on this category/creator, has seen this item, distance, price vs usual price | **ranker only** (see `#user-item-cross-features`) |
+| **Context** | time of day, day of week, device, network, location, page/surface, query | ranker; user tower |
+| **Bias / position** | display position, surface, UI layout | training only; set to a default at serving |
+| **Search / query** (search) | query text embedding, query–item text match (BM25), query category | ranker |
+
+**Also classify by freshness**, because it decides the pipeline:
+- **Static or batch** (daily): profile, item attributes, long-window counters.
+- **Near-real-time** (minutes, streaming): short-window counters, trending.
+- **Real-time** (request time): context, the current session's actions.
+
+In an interview, name a few strong examples per category and say which stage uses them, rather than listing everything.
+
+## Give a cheat sheet of feature processing by feature type. {#feature-processing-cheat-sheet}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+| Feature type | Processing |
+|---|---|
+| **Numeric, roughly normal** | standardize $x' = (x - \mu)/\sigma$ (deep and linear models); nothing for trees |
+| **Numeric, heavy-tailed** (counts, price, watch time) | $\log(1 + x)$, clip at percentiles, or quantile bucketing → embedding (see `#numerical-feature-processing`) |
+| **Ratios / rates** (CTR) | smoothing with a prior, time windows, decay (see `#counter-feature-smoothing`) |
+| **Categorical, low cardinality** (device, country) | one-hot, or a small embedding |
+| **Categorical, high cardinality** (IDs, URLs) | embeddings with frequency thresholds or hashing; target/count encoding for trees (see `#high-cardinality-categorical`) |
+| **Multi-valued** (tags, interest list) | multi-hot, or embed each value and **pool** (mean, sum, attention) into a fixed size |
+| **Sequences** (behavior history) | truncate to the last $N$, embed, then pool / attention / Transformer (see `#user-behavior-sequence-features`) |
+| **Text, images** | pretrained encoders → dense embeddings, precomputed offline (see `#content-embedding-features`) |
+| **Time** | cyclical sin/cos encoding, recency $\Delta t$ bucketed (see `#context-time-geo-features`) |
+| **Location** | geohash or grid cells as categoricals, distance as numeric |
+| **Crosses** | hashed explicit crosses for linear models; learned crosses (FM, DCN) for deep models |
+| **Missing values** | impute (median, default) **plus a missing indicator**; trees can route missing values natively |
+
+**Always:** fit any statistics (mean, quantiles, vocabularies) on **training data only**, compute features **point-in-time**, and use the **same code** for training and serving to avoid skew.
+
+## How do you process numerical features for different model types? {#numerical-feature-processing}
+<!-- tags: must-know | difficulty: medium -->
+
+### Answer
+**Trees (GBDT):** split only on the order of values, so no scaling or log is needed; they handle missing values natively.
+
+**Linear and neural models:** scale matters for gradients and regularization.
+- **Standardization:** $x' = \dfrac{x - \mu}{\sigma}$
+- **Min–max:** $x' = \dfrac{x - x_{\min}}{x_{\max} - x_{\min}}$, sensitive to outliers.
+- **Heavy tails** (counts, prices, durations), the common case in recommendation:
+
+$$
+x' = \log(1 + x)
+$$
+
+- **Clipping / winsorizing:** cap at, say, the 1st and 99th percentiles, $x' = \min(\max(x, p_{1}), p_{99})$, so outliers don't dominate.
+- **Quantile bucketing:** map $x$ to the index of its quantile bucket $b \in \{1, \dots, B\}$ and learn an **embedding** per bucket. Robust to outliers and scale, lets the model learn non-linear effects, and is very common in industrial deep CTR models. Bucket boundaries must be fixed from training data and reused at serving.
+- **Missing values:** impute (median or 0) **and** add a binary indicator $\mathbb{1}[x \text{ missing}]$, because missingness itself is often informative.
+
+**Pitfalls:** computing $\mu$, $\sigma$ or quantiles on the full dataset (leakage); different preprocessing in training and serving (skew); distribution drift that makes old bucket boundaries stale, so monitor and refresh them.
+
+## How do you build statistical (counter) features such as item CTR, and how do you handle sparse counts? {#counter-feature-smoothing}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**What:** counts and rates aggregated by a key: item CTR, creator like rate, user's click rate on a category, query–item CTR. Often among the strongest ranking features.
+
+**Multiple time windows:** 1 hour, 1 day, 7 days, 30 days. Short windows capture trends; long windows are stable.
+
+**Smoothing for sparse counts:** an item with 1 click in 2 impressions shouldn't get CTR = 0.5. Use a Beta prior (Bayesian average):
+
+$$
+\widehat{\text{CTR}} = \frac{\text{clicks} + \alpha}{\text{impressions} + \alpha + \beta}
+$$
+
+where $\alpha / (\alpha + \beta)$ is the global (or category) mean CTR and $\alpha + \beta$ sets how many impressions the prior is worth. Equivalently, shrink toward a prior $\bar y$ with strength $m$:
+
+$$
+\hat y_c = \frac{n_c\,\bar y_c + m\,\bar y}{n_c + m}
+$$
+
+Also feed the **raw count** (log-transformed) so the model knows how reliable the rate is.
+
+**Time decay** instead of hard windows:
+
+$$
+c(t) = \sum_i e^{-\lambda (t - t_i)}
+$$
+
+where $t_i$ are event times and $\lambda$ sets the half-life ($\ln 2 / \lambda$). This can be updated incrementally in a stream.
+
+**Correctness:**
+- **Point-in-time:** in training, use only events **before** the impression; otherwise the feature leaks the label.
+- **Position bias:** raw CTR rewards items shown at top positions; consider position-debiased CTR (clicks over expected clicks given position).
+- **Pipeline:** long windows in batch jobs, short windows in streaming (Flink/Kafka), served from a feature store.
+
+## How do you represent a user's behavior sequence as features? {#user-behavior-sequence-features}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Input:** the user's last $N$ actions, each with item ID, action type (click, like, buy), timestamp, and optionally dwell time and context.
+
+**Processing:**
+- **Truncate** to the last $N$ (e.g. 50–1,000), optionally separate sequences per action type (clicks, purchases, searches).
+- **Embed** each item, sharing the item embedding table with the item side, and add action-type and **time-gap** embeddings ($\Delta t$ since the action, bucketized).
+- **Aggregate** into a fixed-size vector:
+  - **Pooling** (mean or sum, optionally weighted by recency): cheap; fits the user tower in retrieval.
+  - **Target attention (DIN):** weight each history item by its relevance to the candidate, $\sum_j a(e_j, e_{\text{cand}})\, e_j$. Ranking only, because it needs the candidate.
+  - **Sequence models:** GRU, or a Transformer (SASRec, BST) to capture order and evolving interests.
+- **Very long histories** (thousands of items): first retrieve the history items relevant to the candidate (e.g. same category, or by embedding similarity, as in SIM), then attend over those.
+
+**Engineering:** sequences must be point-in-time (no future actions); serving needs a low-latency store of recent actions, updated in real time so the current session counts; cost grows with $N$ × candidates for target attention.
+
+## How do you use text and image content as features? {#content-embedding-features}
+<!-- tags: recommendation-systems | difficulty: easy -->
+
+### Answer
+- **Encoders:** text with a pretrained language model (BERT-style sentence embeddings), images with a vision model (CLIP, ViT), video with frame embeddings plus audio and title; multimodal models give aligned embeddings.
+- **Precompute offline:** run the encoder once per item at upload time and store the embedding. Too expensive to run per request.
+- **Frozen or fine-tuned:** start with frozen embeddings (optionally reduced by PCA or a small projection layer); fine-tune or train domain-specific encoders (e.g. contrastively on co-engagement) when you have enough data.
+- **Simpler signals too:** category and tags from classifiers, keywords, OCR text, quality scores, language.
+- **Why they matter:** they exist from the moment an item is created, so they solve **item cold start** and help rare items; they also power content-based retrieval and similarity.
+- **Watch out for:** embedding version changes (re-embed the whole catalog and retrain models that consume them); storage for large catalogs (reduce dimensions, quantize).
+
+## How do you encode time, context and location features? {#context-time-geo-features}
+<!-- tags: recommendation-systems | difficulty: easy -->
+
+### Answer
+**Cyclical time:** hour of day and day of week wrap around (23:00 is close to 00:00). Encode with sine and cosine:
+
+$$
+x_{\sin} = \sin\!\left(\frac{2\pi h}{24}\right), \qquad x_{\cos} = \cos\!\left(\frac{2\pi h}{24}\right)
+$$
+
+(use 7 for day of week). Alternatively treat hour as a categorical and embed it.
+
+**Recency:** time since an event, e.g. item age $\Delta t = t_{\text{now}} - t_{\text{upload}}$, or time since the user's last visit. Usually heavy-tailed: $\log(1 + \Delta t)$ or bucketize.
+
+**Location:** geohash or grid cells (at several precisions) as categoricals; distance between user and item as a numeric feature; country, city, timezone.
+
+**Device and surface:** device type, OS, app version, network type, page or surface (home feed vs search). Interact strongly with layout and position.
+
+**Position (bias feature):** include the displayed position during training so the model can explain away position bias; at serving, set it to a **fixed default** (e.g. position 1) so items are ranked by relevance alone.
+
 ## How do you handle the cold-start problem? {#cold-start}
 <!-- tags: recommendation-systems | difficulty: medium -->
 
