@@ -251,6 +251,75 @@ where $t_i$ are event times and $\lambda$ sets the half-life ($\ln 2 / \lambda$)
 
 **Engineering:** sequences must be point-in-time (no future actions); serving needs a low-latency store of recent actions, updated in real time so the current session counts; cost grows with $N$ × candidates for target attention.
 
+## How does DIN (Deep Interest Network) model user interests, and what are its limits? {#din-target-attention}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Problem with mean pooling** ($v_U = \frac{1}{N}\sum_j e_j$): all behaviors count equally, so a user with 10 game views and 1 food view looks like a game user even when scoring a food item.
+
+**Target attention:** the user representation depends on the candidate $a$:
+
+$$
+v_U(a) = \sum_{j=1}^{N} w_j\, e_j, \qquad w_j = \mathrm{MLP}\big([\,e_j,\ e_a,\ e_j - e_a,\ e_j \odot e_a\,]\big)
+$$
+
+$v_U(a)$ is concatenated with other features and fed to the ranking DNN.
+
+**No softmax:** the weights aren't normalized to sum to 1, to keep **interest intensity** (50 relevant behaviors should give a larger signal than 1).
+
+**Other tricks from the paper:** mini-batch aware regularization (L2 only on IDs in the batch), the Dice activation, and **GAUC** (AUC per user, weighted) as a metric.
+
+**Limits:**
+- **Ranking only:** the user vector depends on the candidate, so it can't be precomputed for two-tower retrieval.
+- **Cost** ∝ candidates × sequence length, so only the last tens to hundreds of behaviors are used.
+- Ignores order (→ DIEN, BST).
+
+## How do you model very long (lifelong) user behavior sequences? Explain SIM and the improvements after it. {#sim-long-sequence}
+<!-- tags: recommendation-systems, must-know | difficulty: hard -->
+
+### Answer
+**Problem:** lifelong histories have $10^4$–$10^6$ behaviors with valuable long-term interests, but target attention over all of them per candidate is too slow.
+
+**MIMN** (2019): compress the sequence into a memory updated incrementally in a separate service; loses information and is candidate-independent.
+
+**SIM** (Alibaba, CIKM 2020): **search, then attend**.
+1. **GSU (General Search Unit):** retrieve the top-$K$ (e.g. 100) behaviors relevant to the candidate.
+   - **Hard search:** same **category** as the candidate; behaviors pre-indexed offline as user → category → behaviors, looked up online. Simple; used in production.
+   - **Soft search:** nearest behaviors by embedding inner product (ANN-like); needs separately trained embeddings.
+2. **ESU (Exact Search Unit):** multi-head target attention over the $K$ behaviors, with time-gap information. Cheap because $K$ is small.
+
+GSU is like retrieval and ESU like ranking, over the user's own history. Almost all later methods keep this two-stage design.
+
+**Problem with SIM: GSU and ESU disagree** about relevance (category or separate embeddings vs attention scores).
+- **ETA** (Alibaba, 2021): SimHash (LSH) codes from the main model's embeddings; Hamming-distance retrieval, trainable end to end.
+- **SDIM** (Meituan, 2022): aggregate behaviors whose hash codes match the candidate's; no explicit top-$K$.
+- **TWIN** (Kuaishou, KDD 2023): GSU uses **the same attention** as ESU. To make it affordable, item-only features' projections are precomputed and cached, and user–item cross features are reduced to a bias term.
+- **TWIN-V2** (Kuaishou, CIKM 2024): hierarchical clustering compresses million-scale histories; attend over clusters.
+
+**Engineering:** a low-latency, real-time behavior store; point-in-time sequences in training; cache user-side computation.
+
+## Summarize the evolution of user behavior sequence modeling, and which methods fit retrieval versus ranking. {#behavior-sequence-evolution}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+Three challenges drive it: **diverse** interests, **evolving** interests, and **very long** sequences.
+
+| Stage | Method | Key idea |
+|---|---|---|
+| Baseline | mean pooling (YouTube DNN, 2016) | cheap, candidate-independent; treats all behaviors equally |
+| Diversity | **DIN** (2018) | target attention: weights depend on the candidate |
+| Evolution | **DIEN** (2019) | GRU with an auxiliary next-behavior loss; AUGRU gates updates by relevance to the candidate; sequential, so slow |
+| | DSIN (2019) | split into sessions; attention within, evolution across |
+| | **BST** (2019) | Transformer over the sequence with time/position; parallel |
+| Long sequences | MIMN (2019) → **SIM** (2020) → ETA, SDIM → **TWIN** (2023), TWIN-V2 (2024) | memory → search-then-attend → consistent GSU/ESU, clustering |
+| Generative | HSTU (2024) | sequence model end to end, unifying retrieval and ranking |
+
+**Retrieval vs ranking:**
+- **Retrieval** (no candidate available): mean or recency-weighted pooling in the user tower; sequential next-item models (SASRec, BERT4Rec); **multi-interest** user vectors (MIND, ComiRec), each searched with ANN.
+- **Ranking:** target attention (DIN); SIM/TWIN for lifelong sequences.
+
+**What goes in a sequence:** item ID, category, creator, action type, timestamp or time gap, dwell time; often separate sequences per action type (clicks, purchases, searches).
+
 ## How do you use text and image content as features? {#content-embedding-features}
 <!-- tags: recommendation-systems | difficulty: easy -->
 
@@ -417,6 +486,207 @@ $$\min \sum_{(u,i)\,\in\,\text{observed}} (r_{ui} - \hat r_{ui})^2 + \lambda\lef
 | Re-ranking | Diversity (MMR, DPP), business rules, bandit exploration |
 
 Classic methods aren't obsolete: item-based CF and content retrieval are still common retrieval sources.
+
+## What problem do factorization machines (FM) solve, and how do they work? {#factorization-machines}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Motivation:** CTR data is very sparse one-hot features. Logistic regression can't learn feature crosses without manual engineering; learning an independent weight per pair (Poly2) needs $O(n^2)$ parameters and can't learn pairs that never co-occur in training.
+
+**Idea:** give every feature a latent vector $v_i \in \mathbb{R}^k$ and model each pairwise interaction as an inner product, i.e. a low-rank factorization of the pairwise weight matrix $W \approx VV^\top$:
+
+$$
+\hat y(x) = w_0 + \sum_{i=1}^{n} w_i x_i + \sum_{i=1}^{n}\sum_{j=i+1}^{n} \langle v_i, v_j \rangle\, x_i x_j
+$$
+
+- **Generalizes to unseen pairs:** $v_i$ is learned from *every* pair involving feature $i$, so $\langle v_A, v_X \rangle$ is meaningful even if user $A$ never saw ad $X$.
+- **Linear cost:** $1 + n + nk$ parameters; the interaction term is computed in $O(kn)$, really $O(km)$ for $m$ non-zero features (see `#fm-linear-time-trick`).
+- **Unifies LR and MF:** with only a one-hot user ID and item ID, FM becomes biased matrix factorization $w_0 + w_u + w_i + \langle v_u, v_i \rangle$; adding context and content features gives a general model.
+- **Usable for retrieval:** split the features into user and item fields; the user–item part is $\langle \sum_{u} v_u x_u,\ \sum_{i} v_i x_i \rangle$, a dot product, so ANN works.
+
+**Limits and successors:** only second-order; one vector per feature for all fields (→ **FFM**, field-aware vectors); linear interactions (→ **DeepFM**, NFM); all pairs weighted equally (→ **AFM**). Today FM-style dot-product interactions live on inside deep models (DeepFM, DLRM).
+
+## Compare Poly2 and FM. What does "memorization vs generalization" mean here? {#poly2-vs-fm}
+<!-- tags: recommendation-systems | difficulty: easy -->
+
+### Answer
+**Poly2** = logistic regression plus an independent weight for every feature pair:
+
+$$
+\hat y = w_0 + \sum_i w_i x_i + \sum_{i<j} w_{ij}\, x_i x_j
+$$
+
+Equivalent to adding every cross ("male_game", "female_beauty") as a new one-hot feature. In practice pairs are hashed into $B$ buckets: $w_{ij} \to w_{h(i,j) \bmod B}$.
+
+| | Poly2 | FM |
+|---|---|---|
+| Pair weight | independent $w_{ij}$ | $\langle v_i, v_j \rangle$ |
+| Parameters | $O(n^2)$ | $O(nk)$ |
+| Pair never seen together | no gradient, weight stays 0 | generalizes from other pairs |
+| Dense data | more expressive (no low-rank constraint) | limited by rank $k$ |
+| Strength | **memorization** | **generalization** |
+
+$w_{ij}$ only gets a gradient when $x_i$ and $x_j$ are both non-zero, and most ID pairs never co-occur. This is the same tradeoff as Wide & Deep: the wide part (Poly2-like crosses) memorizes, the deep part (embeddings) generalizes.
+
+## Derive FM's linear-time form of the pairwise term and the gradient with respect to $v_{i,f}$. {#fm-linear-time-trick}
+<!-- tags: recommendation-systems | difficulty: hard -->
+
+### Answer
+**Identity.** Expand the inner product and fix a dimension $f$, with $a_i = v_{i,f}\, x_i$:
+
+$$
+\sum_{i<j} \langle v_i, v_j \rangle x_i x_j = \sum_{f=1}^{k} \sum_{i<j} a_i a_j
+$$
+
+The square of a sum contains every pair twice plus the squares:
+
+$$
+\Big(\sum_i a_i\Big)^2 = \sum_i \sum_j a_i a_j = \sum_i a_i^2 + 2\sum_{i<j} a_i a_j
+$$
+
+So
+
+$$
+\sum_{i<j} \langle v_i, v_j \rangle x_i x_j = \frac{1}{2}\sum_{f=1}^{k}\left[\Big(\sum_{i} v_{i,f}\, x_i\Big)^2 - \sum_{i} v_{i,f}^2\, x_i^2\right]
+$$
+
+The second index $j$ is hidden inside the square. Cost: $O(kn)$ instead of $O(kn^2)$, and only non-zero $x_i$ contribute.
+
+**Gradient.** Let $S_f = \sum_j v_{j,f}\, x_j$. Only the $f$-th term depends on $v_{i,f}$; $\partial S_f / \partial v_{i,f} = x_i$:
+
+$$
+\frac{\partial \hat y}{\partial v_{i,f}} = \frac{1}{2}\left(2 x_i S_f - 2 v_{i,f}\, x_i^2\right) = x_i \sum_j v_{j,f}\, x_j - v_{i,f}\, x_i^2 = \sum_{j \neq i} v_{j,f}\, x_i x_j
+$$
+
+- $S_f$ is reused from the forward pass, so each gradient is $O(1)$.
+- If $x_i = 0$ the gradient is 0: only active features' vectors are updated.
+- $v_i$ is pulled toward the vectors of the features it co-occurs with, the parameter sharing behind FM's generalization.
+- Full gradient: $\frac{\partial L}{\partial v_{i,f}} = \frac{\partial L}{\partial \hat y}\cdot\frac{\partial \hat y}{\partial v_{i,f}}$, with $\frac{\partial L}{\partial \hat y} = \sigma(\hat y) - y$ for logloss.
+
+## How does Wide & Deep relate to DCN, and when would you use each? {#wide-and-deep-vs-dcn}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Wide & Deep** (Google Play, 2016), trained jointly:
+- **Wide:** a linear model on raw sparse features plus **hand-designed crosses** (e.g. installed app × impressed app). **Memorizes** specific seen combinations.
+- **Deep:** embeddings + MLP. **Generalizes** to unseen combinations.
+
+**DCN** keeps the deep part and replaces the manual wide part with a **cross network** that learns explicit crosses automatically, with degree growing with depth (DeepFM instead replaces it with FM).
+
+| | Wide & Deep | DCN-v2 |
+|---|---|---|
+| Explicit crosses | hand-designed | learned |
+| Order | what you design (usually 2) | up to $l+1$ |
+| Input to explicit part | sparse one-hot | dense embeddings |
+| Unseen combinations | not in the wide part | generalizes |
+| Exact memorization of rare pairs | strong | weaker |
+| Feature engineering | high, needs upkeep | low |
+| Interpretability / control | high | moderate |
+
+**When:**
+- **DCN-v2 (default):** many features, unknown interactions, new deep ranking system.
+- **Wide & Deep:** strong known crosses that must be memorized exactly (query × item ID); migrating from an LR system with tuned crosses; need for interpretability or manual control.
+- **Combine:** DCN-v2 + DNN as the backbone plus a small wide part for a few known crosses is common in production.
+
+If the current system is LR: move to Wide & Deep first (existing crosses go into the wide part), then add or replace with DCN-v2.
+
+## Explain DCN-v1 and DCN-v2. Why does v2 replace v1? {#dcn-cross-network}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Motivation:** crosses carry much of the CTR signal; manual crosses don't scale, FM is only second-order, and MLPs learn multiplicative interactions inefficiently (Latent Cross, 2018).
+
+**Input:** concatenated field embeddings and normalized dense features, $x_0 \in \mathbb{R}^d$.
+
+**DCN-v1 (2017):**
+
+$$
+x_{l+1} = x_0\, x_l^\top w_l + b_l + x_l, \qquad w_l \in \mathbb{R}^d
+$$
+
+$O(d)$ parameters per layer, but $x_l^\top w_l$ is a **scalar**, so each layer adds a scalar multiple of $x_0$ (rank-1): limited expressiveness (pointed out by xDeepFM).
+
+**DCN-v2 (2020):**
+
+$$
+x_{l+1} = x_0 \odot \left(W_l\, x_l + b_l\right) + x_l, \qquad W_l \in \mathbb{R}^{d \times d}
+$$
+
+- Every element pair $x_{0,i}\, x_{0,j}$ gets its own weight $W_{ij}$; each layer raises the degree by one, and the residual keeps lower orders (see `#dcn-residual-polynomial`). $l$ layers give crosses up to degree $l+1$.
+- **Cost control:** low rank $W_l \approx U_l V_l^\top$ with $r \ll d$, giving $O(dr)$; optionally a gated mixture of low-rank experts (DCN-Mix).
+- **Combined with a DNN** either **stacked** (cross → DNN) or **parallel** (concatenate outputs).
+- The learned $W$ shows which feature pairs interact (some interpretability).
+
+**Tradeoffs:** bit-wise (element-level) rather than field-level crosses; gains flatten beyond 2–4 layers; cross features need the full user–item input, so it's a **ranking** model, not usable in two-tower retrieval.
+
+## Why does a DCN cross network with residual connections represent all interaction orders from 1 to $l+1$? {#dcn-residual-polynomial}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+Each layer has two paths:
+
+$$
+x_{l+1} = \underbrace{x_0 \odot (W_l x_l + b_l)}_{\text{multiply by } x_0:\ \text{degree} + 1} + \underbrace{x_l}_{\text{residual: pass through}}
+$$
+
+**1-D example** ($x_0 = x$):
+
+$$
+x_1 = x(w_0 x + b_0) + x = w_0 x^2 + (b_0 + 1)x
+$$
+
+$$
+x_2 = x(w_1 x_1 + b_1) + x_1 = w_1 w_0\, x^3 + \big(w_1(b_0 + 1) + w_0\big)x^2 + (b_1 + b_0 + 1)x
+$$
+
+Two layers give degrees 1, 2 and 3. Without the residual (and bias), $x_1 = w_0 x^2$ and $x_2 = w_1 w_0 x^3$: only the highest order survives.
+
+**Intuition:** each layer roughly multiplies by $(1 + x_0)$; repeated, like expanding $(1+x)^l$, every power appears. In $d$ dimensions, degree-$k$ terms are products of $k$ features ($x_i x_j x_k$).
+
+**Why it matters:** low-order terms often carry most of the signal; adding a layer only adds a higher-order option without destroying what was learned; residuals also make training stable, as in ResNet.
+
+## How have feature-interaction (cross) models evolved after DCN-v2, and what is the current industry direction? {#feature-interaction-evolution}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Timeline:** LR + manual crosses → FM (2010) → Wide & Deep (2016) → DeepFM, DCN (2017) → xDeepFM (CIN, vector-wise crosses, 2018), AutoInt (self-attention over fields, 2019) → **DCN-v2 (2020, industry standard)**.
+
+**Academic refinements (deeper crosses degrade, so most models use 2–3 layers):**
+- **GDCN** (CIKM 2023): an information gate per order filters noisy crosses, $c_{l+1} = c_0 \odot (W^{c} c_l + b) \odot \sigma(W^{g} c_l) + c_l$; deeper layers without degradation, per-instance interpretability.
+- **DCNv3** (2024, academic, *not* Google's): an exponential cross network crosses the representation with itself, so the order **doubles** per layer; Self-Mask filters noise and halves parameters.
+
+**Industry shift: scaling the ranking model (2024 onward):**
+- **Wukong** (Meta, ICML 2024): stacked FMs with a scaling law holding over two orders of magnitude of compute; growing only embedding tables doesn't add interaction capacity, and DCN-v2/AutoInt hit diminishing returns.
+- **RankMixer** (ByteDance, 2025): CPU-era cross modules have low GPU utilization. Transformer-like token mixing plus per-token FFNs (and sparse MoE) raised MFU from 4.5% to 45% and scaled parameters 70× at the same serving cost; TokenMixer-Large (2026) follows.
+- **Generative recommenders** (e.g. HSTU) model behavior sequences end to end.
+
+**Trends:** manual → automatic; low → high → exponential order; uniform → gated/filtered; bespoke cross modules → scalable, hardware-efficient backbones. In an interview: DCN-v2 as the baseline, scalable architectures when scale and compute justify them.
+
+## What are LHUC (PPNet), SENet and FiBiNET in ranking models, and do you need them in an ML system design interview? {#lhuc-senet-fibinet}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+All three use a small network to produce weights that **rescale** part of the model.
+
+**LHUC / PPNet** (from speech adaptation; Kuaishou's PPNet): personalization features gate the DNN's hidden units:
+
+$$
+g = 2\,\sigma\!\big(W_2\,\mathrm{ReLU}(W_1 [e_{\text{user}}; e_{\text{item}}])\big), \qquad h' = h \odot g
+$$
+
+Scales lie in $(0, 2)$, starting near 1; stop-gradient on the embeddings fed to the gate. Cheap and strongly personalizing; weak for new users (gate ≈ average). PEPNet (KDD 2023) extends it to multi-scenario, multi-task.
+
+**SENet** (from vision): treat each field embedding as a "channel". Squeeze $z_i = \frac{1}{k}\sum_t e_i^{(t)}$; excite $a = \sigma_2(W_2\,\sigma_1(W_1 z))$; reweight $v_i = a_i e_i$. Dynamic, per-sample field importance.
+
+**FiBiNET** (Weibo, RecSys 2019): SENet + **bilinear interaction**
+
+$$
+p_{ij} = (v_i W) \odot v_j
+$$
+
+more expressive than the inner product ($\langle v_i, v_j\rangle$, a scalar) or the Hadamard product ($v_i \odot v_j$, same-dimension only). $W$ shared by all pairs, per field, or per pair. Applied to both raw and SENet-weighted embeddings, then a DNN. Cost grows with $m(m-1)/2$ field pairs.
+
+**In an interview:** not core. Lead with the funnel, two-tower retrieval, DCN-v2, multi-task (MMoE) and DIN. Mention these only when relevant: LHUC for "how to strengthen personalization", PEPNet for multi-scenario models, SENet for many noisy fields, bilinear interaction when asked about alternatives to DCN. Frame them as **incremental improvements to validate with A/B tests**.
 
 ## Design a click-through rate (CTR) prediction model for ads. {#ctr-prediction-calibration}
 <!-- tags: recommendation-systems | difficulty: hard -->
