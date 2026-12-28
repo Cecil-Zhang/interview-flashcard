@@ -688,6 +688,142 @@ more expressive than the inner product ($\langle v_i, v_j\rangle$, a scalar) or 
 
 **In an interview:** not core. Lead with the funnel, two-tower retrieval, DCN-v2, multi-task (MMoE) and DIN. Mention these only when relevant: LHUC for "how to strengthen personalization", PEPNet for multi-scenario models, SENet for many noisy fields, bilinear interaction when asked about alternatives to DCN. Frame them as **incremental improvements to validate with A/B tests**.
 
+## What does the re-ranking stage do in search, ads and recommendation? Is it only about diversity? {#rerank-stage-purposes}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+No. Ranking scores items **independently (pointwise)**, but users see a **list**; the best item-by-item order isn't the best list. Re-ranking works at the list level on the top tens to hundreds of items:
+1. **Diversity:** similar items get similar scores and cluster. Rule-based scattering (e.g. at most 2 of a category in any 5 consecutive items), MMR, DPP.
+2. **Business rules and constraints:** remove seen, blocked or duplicate items; safety and policy filters; per-creator exposure caps; support for new creators; promoted content.
+3. **Freshness and exploration:** reserved slots or boosts for new items; bandits (ε-greedy, UCB, Thompson sampling).
+4. **Mixed ranking:** organic items with ads, or videos with live streams; convert scores to a common value scale and decide ad slots.
+5. **List-wise context:** an item's value depends on its neighbors (substitutes, complements). PRM (a Transformer over the list), Seq2Slate, generator–evaluator frameworks.
+
+Typical order: filter/dedup → list-wise model or diversity algorithm → business rules and insertion.
+
+**Evaluate** with intra-list diversity, coverage, and long-term metrics (time spent, retention); short-term clicks may drop slightly, so run A/B tests long enough.
+
+## Explain MMR (Maximal Marginal Relevance) for diversified re-ranking. {#mmr-diversity}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+Greedy: repeatedly pick the item that scores high **and** isn't similar to what's already selected:
+
+$$
+i^* = \arg\max_{i \in R \setminus S} \Big[\lambda \cdot \text{score}(i) - (1-\lambda)\max_{j \in S}\text{sim}(i, j)\Big]
+$$
+
+- $R$: candidates; $S$: selected so far (the first pick is the top score).
+- $\lambda = 1$ reproduces the ranking order; $\lambda = 0$ is pure diversity.
+- Similarity: cosine of item embeddings, or category/tag/creator overlap.
+- Cost $O(nk)$: keep each candidate's max similarity to $S$ and update it after each pick.
+
+**Sliding-window MMR** (common in industry): compare only with the last $w$ selected items. Users see a few items at a time, so only nearby repetition matters; also cheaper for long feeds.
+
+**Limits:** the penalty only uses the single most similar selected item, not set-level redundancy; score and similarity need comparable scales (normalize scores to $[0, 1]$); greedy, not globally optimal.
+
+## How does a determinantal point process (DPP) diversify a recommendation list? {#dpp-diversity}
+<!-- tags: recommendation-systems, must-know | difficulty: hard -->
+
+### Answer
+Score a **whole subset** by a determinant: $P(S) \propto \det(L_S)$, and pick the size-$k$ subset maximizing it. Used by YouTube (CIKM 2018) and Hulu (NeurIPS 2018).
+
+**Kernel = quality × similarity:**
+
+$$
+L = \mathrm{diag}(q)\, K\, \mathrm{diag}(q), \qquad L_{ij} = q_i\, q_j\, K_{ij}
+$$
+
+$q_i > 0$ is the item's quality (from the ranking score); $K_{ij} = \langle v_i, v_j\rangle$ with unit-norm embeddings, so $K_{ii} = 1$. The determinant factorizes:
+
+$$
+\det(L_S) = \Big(\prod_{i \in S} q_i^2\Big)\cdot \det(K_S)
+$$
+
+a quality term times a diversity term.
+
+**Two items** with similarity $s$:
+
+$$
+\det\begin{pmatrix} q_1^2 & q_1 q_2 s \\ q_1 q_2 s & q_2^2 \end{pmatrix} = q_1^2 q_2^2 (1 - s^2)
+$$
+
+Duplicates ($s = 1$) are never selected together.
+
+**Geometry:** $L$ is the Gram matrix of $b_i = q_i v_i$, so $\det(L_S)$ is the squared volume they span: long vectors (high quality) that are nearly orthogonal (dissimilar) maximize it.
+
+**Tradeoff knob** (Hulu): $q_i = \exp(\alpha \cdot \text{score}_i)$ gives
+
+$$
+\log\det(L_S) = 2\alpha\sum_{i \in S}\text{score}_i + \log\det(K_S)
+$$
+
+Larger $\alpha$ favors quality.
+
+**Inference:** exact MAP is NP-hard, so select greedily. Each step adds the item whose $q_i v_i$ is farthest from the span of the selected vectors (largest gain in volume), which combines quality and novelty. With incremental Cholesky (Hulu) this costs about $O(nk^2)$, fine online; a sliding-window version keeps only the last $w$ items diverse.
+
+## Why is the DPP kernel built as $L = \mathrm{diag}(q)\,K\,\mathrm{diag}(q)$, and why is it a valid kernel? {#dpp-kernel-construction}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Why build it this way:** it decouples the two signals we already have, ranking scores (quality) and embeddings (similarity).
+- Diagonal $L_{ii} = q_i^2$: an item's value alone. Off-diagonal $L_{ij} = q_i q_j K_{ij}$: redundancy between two items.
+- Since $L_S = \mathrm{diag}(q_S)\,K_S\,\mathrm{diag}(q_S)$ and $\det(AB) = \det A \det B$: $\det(L_S) = (\prod_{i\in S} q_i)^2 \det(K_S)$.
+- Quality and diversity can be updated and tuned separately.
+
+**Why it's valid:** $P(S) \propto \det(L_S)$ needs every principal minor $\geq 0$, i.e. $L$ **positive semi-definite**.
+- $K = V^\top V$ is a Gram matrix: $x^\top K x = \|Vx\|^2 \geq 0$.
+- With $D = \mathrm{diag}(q)$ and $y = Dx$: $x^\top L x = y^\top K y \geq 0$. The congruence $DKD$ preserves PSD.
+- Equivalently $L_{ij} = \langle q_i v_i,\, q_j v_j \rangle$: a Gram matrix itself.
+- **No loss of generality:** any PSD $L = B^\top B$ can be written this way with $q_i = \|b_i\|$, $v_i = b_i/\|b_i\|$ (the quality–diversity decomposition).
+
+**Watch out for:**
+- Custom similarity matrices (weighted rules, mixed signals) may not be PSD: negative determinants, negative residuals in Cholesky. Prefer embedding inner products, or clip negative eigenvalues / add $\epsilon I$.
+- **Normalize** embeddings so $K_{ii} = 1$; otherwise embedding norms (often larger for popular items) leak into "quality".
+- Keep $q_i > 0$, e.g. $q_i = \exp(\alpha\cdot\text{score}_i)$.
+
+## Why does $\det(K_S)$ measure the diversity of a set of items? {#dpp-determinant-diversity}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+With unit vectors $v_i$ and $K_S = V_S^\top V_S$:
+
+1. **Volume:** $\det(K_S) = \mathrm{vol}^2(v_1, \dots, v_k)$. For $k = 2$: $1 - s^2 = \sin^2\theta$, the squared parallelogram area. Spread-out directions span more space; similar items flatten it toward 0; orthogonal vectors give the maximum, 1.
+2. **Sequential novelty:** adding items one by one, $\det(K_S) = \prod_t d_t^2$, where $d_t$ is the distance from $v_t$ to the span of the previous vectors (its new component). A **product**: one fully redundant item zeroes the whole set.
+3. **Eigenvalues:** $\det(K_S) = \prod_i \lambda_i$ with $\sum_i \lambda_i = \mathrm{tr}(K_S) = k$ fixed, so it is largest when the eigenvalues are equal: information spread evenly over $k$ directions, not concentrated in a few themes.
+
+**Set-level vs pairwise:** $v_1 = (1,0,0)$, $v_2 = (0,1,0)$, $v_3 = \frac{1}{\sqrt 2}(1,1,0)$ ("cat", "funny", "funny cat"). Pairwise similarities are 0, 0.71, 0.71, which look moderately diverse, but $v_3$ lies in the span of $v_1, v_2$:
+
+$$
+\det\begin{pmatrix} 1 & 0 & a \\ 0 & 1 & a \\ a & a & 1 \end{pmatrix} = 1 - 2a^2 = 0, \qquad a = \tfrac{1}{\sqrt 2}
+$$
+
+Pairwise metrics and MMR miss this; the determinant catches it.
+
+**Limits:** diversity is only as meaningful as the embedding space; if $k > d$ the determinant is always 0 (use $d \gg k$ or a sliding window); compute $\log\det$ for numerical stability.
+
+## Compare MMR and DPP, and how would you apply diversity re-ranking in practice? {#mmr-vs-dpp-in-practice}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+| | MMR | DPP |
+|---|---|---|
+| Diversity measure | max similarity to one selected item | volume spanned by the whole set |
+| Basis | heuristic | probabilistic model with geometric meaning |
+| Catches "combination" redundancy | no | yes |
+| Cost | $O(nk)$ | $O(nk^2)$ |
+| Similarity requirement | anything | PSD kernel (normalized embedding inner products) |
+| Knob | $\lambda$ | $\alpha$ (or kernel parameters) |
+
+**Choose:** MMR (sliding window) for simplicity, control and explainability; DPP for set-level diversity when good item embeddings exist.
+
+**In practice:**
+1. **Hard rules first** (per-creator and per-category caps in a window), then MMR or DPP as soft optimization within them.
+2. **Similarity source:** item-tower or content embeddings (cosine), or category/tag/creator overlap. Embedding quality decides the result.
+3. **Normalize** ranking scores before combining with similarity.
+4. **Personalize** the strength ($\lambda$ or $\alpha$): some users have narrow interests, others like to explore.
+5. **Evaluate:** intra-list diversity (average pairwise dissimilarity, number of categories), catalog and creator coverage, and long-term time spent and retention; short-term CTR may dip.
+
 ## Design a click-through rate (CTR) prediction model for ads. {#ctr-prediction-calibration}
 <!-- tags: recommendation-systems | difficulty: hard -->
 
