@@ -969,6 +969,178 @@ Pairwise metrics and MMR miss this; the determinant catches it.
 4. **Personalize** the strength ($\lambda$ or $\alpha$): some users have narrow interests, others like to explore.
 5. **Evaluate:** intra-list diversity (average pairwise dissimilarity, number of categories), catalog and creator coverage, and long-term time spent and retention; short-term CTR may dip.
 
+## How would you systematically improve a recommender system's core metrics? {#improve-recsys-metrics-roadmap}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Know which metrics matter:**
+- **Most important:** DAU and retention, usually **LT7 / LT30** (a user active today who opens the app on 4 of the next 7 days has LT7 = 4).
+- **Core:** time spent, total clicks, total impressions. Time spent usually moves with LT; clicks and impressions may fall when time rises (longer content).
+- **Not core:** CTR, interaction rates.
+- **UGC platforms:** posting volume and posting penetration too.
+- Caveat: LT up with DAU down isn't a win (banning low-activity users raises LT).
+
+**Five levers, by stage:**
+1. **Retrieval:** better two-tower and item-to-item models, new channels, quota tuning (see `#retrieval-channels-and-quotas`).
+2. **Pre-ranking and ranking:** wider/deeper shared bottom, feature crosses, new prediction targets added to the fusion formula; pre-ranking distilled from ranking; longer behavior sequences with SIM-style filtering; online learning.
+3. **Diversity at every stage** (see `#diversity-across-funnel`).
+4. **Special user groups:** new and low-activity users (see `#special-user-groups`).
+5. **Interaction behaviors:** follows, shares, comments beyond prediction targets (see `#interaction-behaviors-for-growth`).
+
+**Practitioner's caveat:** methods that work in papers often don't in production. In this course's experience MMoE/PLE "may help but often don't", and position-bias correction may or may not help. Validate everything with A/B tests, with a primary metric and guardrails decided up front.
+
+## Why is the total retrieval quota kept fixed, and how do you improve the retrieval layer? {#retrieval-channels-and-quotas}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Fixed total:** dozens of channels share a fixed total number of candidates.
+- **Why:** every candidate is scored by pre-ranking, so the total is set by pre-ranking **compute and latency**. And to evaluate a new channel fairly: if the total grows too, a gain may come from more candidates, not a better channel. Holding it fixed means the new channel **replaces** other channels' quota.
+- **How it's set:** increase it until the marginal metric gain no longer justifies the pre-ranking cost or latency. Channels overlap, so the deduplicated count is smaller than the sum of quotas.
+- **When to change it:** pre-ranking gets cheaper (faster model, GPUs); load changes (degrade at peak); per user group (e.g. more from curated pools for new users).
+
+**Improving channels:**
+- **Two-tower:** see `#two-tower-improvements`.
+- **Item-to-item (U2I2I: user → liked item → similar item):** run **ItemCF, Online ItemCF, Swing and Online Swing** together, each with a quota. Offline versions use long windows (stable, slow to update); **online** versions update co-occurrence incrementally from a stream over the last few hours (captures new items and trends). Also similarity from item embeddings (two-tower, GNN).
+- **Niche channels:** U2U2I (similar users' items), U2A2I (items by authors the user likes), U2A2A2I (similar authors), PDN, Deep Retrieval, SINE, M2GRL.
+- **Content pools:** one model over several pools (30 days, 1 day, 6 hours, curated new-user pool, per-group pools) gives several channels.
+- **Quotas** can differ by user group.
+
+Judge a new channel by its **unique contribution** (candidates no other channel retrieves that end up shown), not just its own metrics.
+
+## Explain the logQ correction for in-batch negatives in two-tower training. {#logq-correction}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Problem:** with in-batch negatives, an item appears as a negative in proportion to its popularity, so popular items are **over-penalized**.
+
+**Fix:** during training, subtract the log of each item's sampling probability $q_i$ from its logit:
+
+$$
+s'(u, i) = \frac{\langle a_u, b_i \rangle}{\tau} - \log q_i,
+\qquad
+L = -\log\frac{\exp\big(s'(u, i^+)\big)}{\sum_{j \in \text{batch}} \exp\big(s'(u, j)\big)}
+$$
+
+- Applied to all in-batch items (positive included), as in standard sampled-softmax correction.
+- **Training only:** serve with the raw $\langle a_u, b_i \rangle$.
+- **Estimating $q_i$:** item frequency in training data; or streaming (YouTube, 2019): track the average number of steps $\delta_i$ between an item's occurrences, $q_i \approx 1/\delta_i$, which follows changes in popularity.
+
+**Intuition:** sampled softmax is a biased estimate of the full softmax; subtracting $\log q_i$ is an importance correction, so frequently sampled items count less each time they appear as negatives.
+
+Often combined with uniformly sampled negatives (**mixed negative sampling**): in-batch negatives skew popular, random ones skew to the long tail.
+
+## How can a two-tower retrieval model be improved? Explain multi-vector two-tower models. {#two-tower-improvements}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Samples:** easy positives (clicked pairs), easy negatives (random pairs), **hard negatives** (items ranked low by the ranker); see `#negative-sampling`.
+
+**Architecture:**
+- **DCN instead of MLPs in each tower.** It crosses features **within one side** (item category × author; user age × region). User × item crosses still can't enter a two-tower model; they belong in pre-ranking or ranking. **Not slower online:** item vectors are computed offline and indexed, the user tower runs once per request, and the vector size and ANN cost don't change.
+- **Behavior sequence (last-n)** in the user tower.
+- **Multi-vector model:** the item tower outputs one vector; the user tower outputs **one vector per target** (click, like, save, completion…), each dotted with the same item vector:
+
+$$
+\hat p_k = \sigma\big(\langle a_u^{(k)}, b_i\rangle\big)
+$$
+
+  Single-vector models train on one target (usually clicks), while ranking sorts by a multi-target fusion; multi-vector retrieval aligns with ranking. Item vectors and the ANN index don't grow. If fusion is a weighted sum of dot products, it collapses to **one query**:
+
+$$
+\sum_k w_k \langle a_u^{(k)}, b_i\rangle = \Big\langle \sum_k w_k\, a_u^{(k)},\ b_i\Big\rangle
+$$
+
+  Don't confuse it with **multi-interest** models (MIND, ComiRec), where each user vector is an interest, not a target.
+
+**Training:** binary classification plus in-batch negatives with logQ correction (see `#logq-correction`); self-supervised learning so long-tail item embeddings train better.
+
+## How do you improve the pre-ranking stage, and how do you distill the ranker into it? {#pre-ranking-distillation}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+Pre-ranking scores roughly **10× more items** than ranking (e.g. 5,000 → 500), so it must be fast.
+- **Simple model:** multi-vector two-tower predicting several targets (see `#two-tower-improvements`).
+- **Complex model:** a **three-tower** model (COLD-style) with some user–item interaction; better, but harder to engineer.
+
+**Consistency with ranking: distill the ranker.**
+- **Pointwise:** fit the average of the label and the ranker's prediction:
+
+$$
+\text{target} = \frac{y + p}{2}
+$$
+
+  e.g. clicked ($y = 1$) with ranker $p = 0.6$ gives a target of 0.8.
+- **Pairwise / listwise:** fit the ranker's **order**, not its values. If the ranker has $p_i > p_j$, a pairwise logistic loss pushes the pre-ranker toward $q_i > q_j$.
+- **Pro:** pre-ranking/ranking consistency raises core metrics.
+- **Con:** if the ranker has a bug or bias, it **contaminates** pre-ranking training data.
+
+## What are online learning and the "old soup" model problem in ranking, and how do you handle them? {#online-learning-old-soup}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Online learning:** a full update each night on the previous day's data, plus continuous **incremental updates** during the day (streaming).
+- Big metric gains, but expensive: each model served online needs its own online-learning cluster. With $m$ models (1 holdout, 1 production, $m-2$ experiments), the cost limits $m$, so **fewer experiments run in parallel** and iteration slows.
+
+**"Old soup" model:** the production model has been trained 1 epoch per day on new data for a long time and is very well trained; a new architecture trained from scratch can't catch up, even if it's better.
+1. **Is the new architecture better?** Randomly initialize the dense layers of *both* old and new architectures (embeddings random or reused from the old model), train both on the same $n$ days. If the new one is clearly better, its structure probably is. This compares structures, not the production model.
+2. **Catching up faster:**
+   - **Reuse the old model's embedding tables** wherever possible: embeddings are the "memory" of users and items and train much more slowly than dense layers.
+   - **Distill from the old model** as teacher, with target $\frac{y + p}{2}$.
+
+## How do you add diversity at each stage of the funnel (retrieval, pre-ranking, ranking)? {#diversity-across-funnel}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Ranking:** score $s_i + d_i$ (interest + diversity from MMR/DPP, see `#mmr-vs-dpp-in-practice`) with a **sliding window**, since adjacent items on screen should differ. Plus **rule-based scattering**, e.g. no item with the same subcategory within the next 5 positions, or the same multimodal cluster (1,000 content clusters) within 10.
+
+**Pre-ranking** (e.g. 5,000 → 500): the top 200 by interest $s_i$ go through; the remaining 4,800 are ranked by $s_i + d_i$ and the top 300 added. No sliding window here: what matters is the diversity of the whole set.
+
+**Retrieval:**
+- **Noise on the user vector** before ANN search; **more noise for users with narrow interests** (recent items cover few categories).
+- **Sample the behavior sequence** for the user tower: keep the $r$ most recent items and sample $t$ from the remaining $n - r$ (non-uniformly to balance categories). Adds randomness, and $n$ can be huge, reaching old interests.
+- **Category-balanced sampling of U2I2I seed items**, since a user's history is skewed (e.g. 40% football, 20% TV dramas).
+
+**Exploration:** about 2% of impressions are non-personalized items sampled from a **curated high-engagement pool** (can be per user group), inserted directly into the final list. Short-term negative, long-term positive.
+
+## How do you serve new and low-activity users better? {#special-user-groups}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Why special treatment:** few interactions (inaccurate personalization), high churn risk, and behavior unlike mainstream users, so models trained on everyone are biased for them.
+
+**1. Special content pools (retrieval):** "if personalization is weak, make sure quality is high."
+- Pick items by **this group's** interaction count and rate (e.g. men 18–25 in large cities), refreshed regularly; or by **causal impact on the group's retention**.
+- For normal users, **reuse the existing two-tower model** and build a separate ANN index over the pool (item vectors already exist). Pools are 10–100× smaller, so the extra cost is small. For **new users**, train a separate two-tower model on features they actually have (demographics, device, region, onboarding interests).
+
+**2. Special ranking strategies:**
+- The business cares only about **retention** for these users: few or no ads.
+- **No new-item exploration on them**; boost new items only for active users.
+- **Higher weight on predicted CTR** in the fusion formula (no click, no further interaction); reserve a few slots (e.g. 3 of 50) for the highest-CTR items, possibly first.
+
+**3. Special ranking models:**
+- **Large model + residual small model:** the small model, trained on the group, fits $y - p$; serve $p + q$ (add in logit space). It adds signal the large model **missed**.
+- **Experts gated by user features** (new vs old, activity level), MMoE-style, in one model.
+- **Calibration small model:** takes the large model's $p$ plus user features and fits $y$ directly (e.g. GBDT). It fixes the **scale and systematic bias**, but being mostly monotonic it can't fix wrong ordering. Rule of thumb: ordering right but values off → calibration; group-specific patterns missed → residual.
+
+**Anti-pattern:** a separate large model per group (main model + 1 extra epoch on the group's data). Short-term gains, long-term harm: in the course's example a low-activity-male model started +0.2% AUC, the main model improved +0.5% over several versions, the group model went unmaintained, and replacing it with the main model *raised* AUC on that group by 0.3%.
+
+## Beyond prediction targets, how can follows, shares and comments be used to grow core metrics? {#interaction-behaviors-for-growth}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Follows:**
+- **User retention:** retention rises with the number of followed authors $f$. Add $w(f)\cdot p_{\text{follow}}$ to the fusion formula with $w$ decreasing in $f$, and a **follow-promoting pool** for users with small $f$ (quota negatively related to $f$).
+- **Creator motivation:** each new follower matters more to authors with few followers. Add $w(f_a)\cdot p_{\text{follow}}$, decreasing in the author's follower count $f_a$.
+- **U2A2I retrieval:** explicit follows (high CTR) and, much more numerous, **implicit follows** (users who often watch an author without following).
+
+**Shares (off-site traffic):** simply raising the share weight hurts clicks and other interactions. What matters is whether the user is a **KOL on other platforms** (not on ours), identified by how much off-site traffic their past shares brought. Add $k_u \cdot p_{\text{share}}$ with large $k_u$ for off-site KOLs, plus a **share-promoting pool** for them.
+
+**Comments:**
+- **Creator motivation:** boost predicted comment rate for new items with few comments: $w_i \cdot p_{\text{comment}}$, $w_i$ decreasing in the item's comment count.
+- **Retention:** a comment-promoting pool for users who like to discuss; encourage users whose comments get many likes, since good comments help authors and other users stay.
+
+**Common pattern:** add "state-dependent weight × predicted probability" to the fusion formula, putting limited nudging power where its marginal value is highest, the same idea as cold-start traffic control.
+
 ## Design a click-through rate (CTR) prediction model for ads. {#ctr-prediction-calibration}
 <!-- tags: recommendation-systems | difficulty: hard -->
 
