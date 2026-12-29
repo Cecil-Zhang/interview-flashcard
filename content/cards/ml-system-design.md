@@ -367,6 +367,151 @@ $$
 
 The general principle: rely on **content and context** features until enough **collaborative** signal exists.
 
+## What are the goals and metrics of item cold start on a UGC platform? {#item-cold-start-goals-metrics}
+<!-- tags: recommendation-systems, must-know | difficulty: easy -->
+
+### Answer
+**Why new items need special treatment:** no interactions (no collaborative signal, untrained ID embedding), so recommendations are hard; and supporting new, low-exposure items motivates creators to keep posting.
+
+**Three goals:**
+1. **Accurate delivery:** show new items to the right users without hurting their experience.
+2. **Encourage posting:** tilt traffic toward low-exposure new items.
+3. **Discover high-potential items:** small initial traffic to test, then more traffic for winners.
+
+**Metrics on three sides:**
+- **Creator side:** posting penetration = daily posters / DAU; posts per DAU. Earlier first impressions and interactions raise creators' willingness to post.
+- **User side:** CTR and engagement on new items, reported separately for high- and low-exposure items (exposure is very unequal: a high Gini coefficient); overall time spent, DAU, MAU.
+- **Content side:** share of items that become hits (e.g. 1,000+ clicks in the first 30 days), which measures how well cold start finds good content.
+
+**The core tension:** heavily boosting low-exposure items improves creator metrics but hurts overall consumption metrics. Creator-side gains (a bigger content pool) take a long time to show up in user metrics.
+
+Outside UGC (new products, new ads, new listings), the focus shifts to estimating quality quickly and keeping new suppliers from starving.
+
+## Which retrieval channels work for new items, and how do you adapt a two-tower model for them? {#item-cold-start-retrieval}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+New items have content (text, images, location) and tags, but **no interactions and no trained ID embedding**.
+
+| Channel | Works? | Why |
+|---|---|---|
+| Item-based CF | no | needs users who interacted with the item |
+| Two-tower | after changes | ID embedding not trained |
+| Category / keyword | yes | uses content attributes only |
+| Clustering (content embeddings) | yes | uses content only |
+| Look-alike | yes | starts from a few early interactions |
+
+**Adapting the two-tower model:**
+- **Default embedding:** all new items share one ID embedding until the next training run.
+- **Average of similar items:** initialize with the mean ID embedding of the top-$k$ most content-similar **high-exposure** items.
+- **Meta-Embedding** (2019): a learned version of the above. A generator network maps content features to an initial ID embedding, trained to match mature items' learned embeddings.
+- **DropoutNet** (2017): randomly drop the ID embedding during training, so the item tower learns to produce good vectors from content alone; new items then rely on content at serving time.
+- **Content features in the item tower**, so the item vector is meaningful even with a poor ID embedding. Details of these embedding techniques: `#embedding-cold-start`.
+- **Separate retrieval pools by age** (1 h, 6 h, 24 h, 30 days), each with its own ANN index, so new items aren't crowded out. They share one model, so training cost doesn't grow.
+
+**Category / keyword retrieval:** index category (or keyword) → items **sorted by publish time**; at serving time, the user's interest categories → the newest $k$ items. Downsides: only works for the first few hours after posting, and personalization is weak.
+
+**Also:** follow-based retrieval (followers see new posts first), and the creator's history as a prior. Freshness is critical, so embeddings, index writes and near-line features must update within minutes.
+
+## How do cluster-based retrieval and look-alike retrieval recommend new items? {#cluster-and-lookalike-retrieval}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Cluster retrieval** ("users like items similar to what they liked"):
+- **Offline:** a multimodal content model (CNN for images + BERT for text + fully connected layers) maps items to vectors; k-means with cosine similarity gives about 1,000 clusters.
+- **On publish:** embed the new item and add it to its nearest cluster's index: cluster → items sorted by time.
+- **Online:** the user's last $n$ interacted items are seeds → nearest cluster for each → newest $m$ items per cluster (at most $mn$).
+- **Training the content model** with triplets (anchor $a$, positive $b^+$, negative $b^-$):
+
+$$
+L = \max\big(0,\ \cos(a, b^-) + m - \cos(a, b^+)\big)
+\quad\text{or}\quad
+L = \log\big(1 + e^{\cos(a, b^-) - \cos(a, b^+)}\big)
+$$
+
+  - Positives: instead of costly human labels, pick pairs of **high-exposure** items in the same subcategory with high **item-CF similarity**. Old items' collaborative signal teaches the content model what "similar" means.
+  - Negatives: random items with enough text and good quality (to avoid image–text mismatch).
+
+**Look-alike retrieval** (from ads: expand from seed users to similar users):
+- Users who clicked, liked or saved a new item are its **seed users**.
+- The item's vector = the **average of its seed users' vectors**, updated **near-line** with every new interaction, and stored in a vector database.
+- Online: ANN search with the user's vector finds "new items liked by people similar to you".
+- It turns a handful of early interactions into a collaborative signal quickly.
+
+## Why are ranking models biased against new items, and how do you correct it? {#new-item-ranking-bias}
+<!-- tags: recommendation-systems | difficulty: medium -->
+
+### Answer
+**Sources of bias:**
+- Missing or noisy inputs: default/random ID embeddings and empty count features (CTR, like rate). In training data, rows with empty counts often perform poorly, so the model tends to **underestimate** new items.
+- **Selection bias in early feedback:** the first impressions come from particular channels and users (e.g. broad-interest users via category retrieval), so early CTR isn't representative.
+- **Stale models:** daily training can't keep up with an item whose data changes by the minute.
+
+**Fixes:**
+- Content, creator-history and category-prior features to replace missing ID and count signals.
+- **Bayesian smoothing** of counts with a category or creator prior: $\widehat{\text{CTR}} = \frac{\text{clicks} + \alpha}{\text{impressions} + \alpha + \beta}$ (see `#counter-feature-smoothing`).
+- Item age and exposure level as features, so the model learns how much to trust the other signals.
+- Separate calibration for new items.
+- Streaming/online training and near-line counters.
+
+Embedding-specific techniques (meta-embedding, DropoutNet, maturity gating) are in `#embedding-cold-start`.
+
+## How do you control traffic to new items: boosting, guaranteed exposure, and differentiated guarantees? {#new-item-traffic-control}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+**Why:** encourage posting and discover good items. Intuition: if only items under 30 days old are served and distribution is natural, items under 24 hours get only about 1/30 of impressions; support should push that well above 1/30.
+
+**Four levers, increasingly precise:**
+1. **Insertion:** force new items into the results.
+2. **Boost:** multiply new items' scores in pre-ranking or re-ranking. Cheap and effective, but exposure is **very sensitive** to the coefficient; hard to control, easy to over- or under-expose.
+3. **Guaranteed exposure:** every new item gets, say, 100 impressions in 24 hours, with a boost that depends on progress:
+
+$$
+\text{boost} = f\!\left(\frac{\text{time since publish}}{\text{target time}},\ \frac{\text{impressions so far}}{\text{target impressions}}\right)
+$$
+
+   Behind schedule → larger boost. The success rate is well below 100% (retrieval and ranking gaps, poorly tuned coefficients), and coefficients must be retuned whenever the system changes (new channels, new models, new re-ranking rules). Better: a **feedback controller** (e.g. PID), as in ad budget pacing.
+4. **Differentiated guarantees:** a base of 100 impressions plus up to +200 for content quality (model-scored) and up to +200 for creator quality (history), giving 100–500 (illustrative numbers).
+
+**Why not a huge boost (e.g. 4×) until 100 impressions?** The item reaches the **wrong audience**, its CTR and like rate look bad, the ranking model learns that, and the item is **suppressed long-term**. More boost isn't better.
+
+**Traffic control vs ranking:** it is executed by changing ranking scores (position decides exposure), but it answers a different question. Ranking predicts whether *this* user likes *this* item; traffic control allocates exposure across items under **global, stateful constraints** (impressions so far, time left) and business goals (creator incentives, exploration) that aren't in the labels. Keeping them separate keeps the model calibrated and lets the policy change without retraining. It also acts outside ranking: separate retrieval pools, and new/old queues with fixed shares in re-ranking.
+
+## How do bandit algorithms help with item cold start? Compare ε-greedy, UCB, Thompson sampling and contextual bandits. {#cold-start-bandits}
+<!-- tags: recommendation-systems, must-know | difficulty: medium -->
+
+### Answer
+Cold start is an **explore–exploit** problem: each new item is an arm, an impression is a pull, a click is the reward. Unlike guaranteed exposure (a fixed budget regardless of quality), bandits allocate **adaptively**: more traffic to winners, less to clear losers, more chances to uncertain items.
+
+- **ε-greedy:** exploit the model's top item with probability $1-\varepsilon$; show a random new item with probability $\varepsilon$. Simple and easy to budget, but exploration is blind (doesn't distinguish well-tested from untested items). Common as a few exploration slots in re-ranking.
+- **UCB:** optimism under uncertainty,
+
+$$
+\text{score}_i = \hat p_i + c\sqrt{\frac{\ln N}{n_i}}
+$$
+
+  where $n_i$ is the item's impressions and $N$ the total. Deterministic, so all concurrent requests pick the same item.
+- **Thompson sampling:** keep a posterior per item and rank by a sample,
+
+$$
+\theta_i \sim \mathrm{Beta}\big(\alpha_0 + \text{clicks}_i,\ \beta_0 + \text{impressions}_i - \text{clicks}_i\big)
+$$
+
+  Wide posteriors (few impressions) explore naturally; the randomness suits high concurrency; usually best in practice. **Use the model's prediction as the prior:** $\alpha_0 = m\,\hat p_{\text{model}}$, $\beta_0 = m(1 - \hat p_{\text{model}})$, where $m$ is the prior's weight in impressions.
+- **Contextual bandits:** personalize exploration, e.g. LinUCB,
+
+$$
+\text{score}_i = x^\top \hat\theta_i + \alpha\sqrt{x^\top A_i^{-1} x}
+$$
+
+  or a deep ranking model plus an uncertainty estimate (ensembles, dropout).
+
+**In practice:**
+- Apply in re-ranking or a new-item exploration pool.
+- Guaranteed exposure as the **floor** for creators, bandits for traffic above it.
+- Near-line posterior updates (delayed feedback); time decay for non-stationarity; bandits can only choose among retrieved candidates.
+
 ## How do you handle cold start for ID embeddings, when a new item or user has no trained embedding? {#embedding-cold-start}
 <!-- tags: recommendation-systems | difficulty: hard -->
 
