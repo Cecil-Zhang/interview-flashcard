@@ -175,3 +175,77 @@ class Solution:
                     dp[j] = min(dp[j - k] + 1, dp[j])
         return dp[n-1] if dp[n-1] != n else -1
 ```
+
+## 48. Rotate Image
+<!-- tags: arrays | difficulty: medium -->
+You are given an n x n 2D matrix representing an image, rotate the image by 90 degrees (clockwise).
+
+You have to rotate the image in-place, which means you have to modify the input 2D matrix directly. DO NOT allocate another 2D matrix and do the rotation.
+
+### Answer
+- do it in edge by edge, level by level
+- transpose first, then reflect
+```python
+class Solution:
+    def transpose(self, matrix: list[list[int]]) -> None:
+        m = len(matrix)
+        for i in range(0, m):
+            for j in range(i+1, m):
+                tmp = matrix[i][j]
+                matrix[i][j] = matrix[j][i]
+                matrix[j][i] = tmp
+    
+    def reflect(self, matrix: list[list[int]]) -> None:
+        m = len(matrix)
+        for i in range(0, m
+        ):
+            for j in range(0, m // 2):
+                tmp = matrix[i][j]
+                matrix[i][j] = matrix[i][m-1-j]
+                matrix[i][m-1-j] = tmp
+
+    def rotate(self, matrix: list[list[int]]) -> None:
+        """
+        Do not return anything, modify matrix in-place instead.
+        """
+        self.transpose(matrix)
+        self.reflect(matrix)
+```
+
+
+## 54. Spiral Matrix
+<!-- tags: arrays | difficulty: medium -->
+Given an m x n matrix, return all elements of the matrix in spiral order.
+
+### Answer
+```python
+class Solution:
+    def spiralOrder(self, matrix: list[list[int]]) -> list[int]:
+        m = len(matrix)
+        n = len(matrix[0])
+        left = 0
+        right = n - 1
+        up = 0
+        down = m - 1
+        res = []
+        while len(res) < m * n:
+            # go right
+            for col in range(left, right + 1):
+                res.append(matrix[up][col])
+            # go down
+            for row in range(up + 1, down + 1):
+                res.append(matrix[row][right])
+            # go left
+            if up < down:
+                for col in range(right - 1, left - 1, -1):
+                    res.append(matrix[down][col])
+            # go up
+            if left < right:
+                for row in range(down - 1, up, -1):
+                    res.append(matrix[row][left])
+            up += 1
+            down -= 1
+            left += 1
+            right -= 1
+        return res
+```
