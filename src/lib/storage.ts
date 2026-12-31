@@ -2,7 +2,7 @@
  * Local persistence (per browser). The review log is the source of truth; it is merged
  * with the Gist copy by src/lib/sync.ts.
  */
-import type { Filters, StudyMode } from './picker'
+import type { DueOrder, Filters, StudyMode } from './picker'
 import { EMPTY_FILTERS } from './picker'
 import type { ReviewEntry, StatusEntry } from './types'
 import { isValidStatusEntry } from './status'
@@ -18,9 +18,11 @@ export interface Settings {
   filters: Filters
   /** Study only due reviews, only new cards, or both (due first). Local to this device. */
   studyMode: StudyMode
+  /** How due cards are ordered. */
+  dueOrder: DueOrder
 }
 
-export const DEFAULT_SETTINGS: Settings = { newPerDay: 20, filters: EMPTY_FILTERS, studyMode: 'mixed' }
+export const DEFAULT_SETTINGS: Settings = { newPerDay: 20, filters: EMPTY_FILTERS, studyMode: 'mixed', dueOrder: 'priority' }
 
 function read<T>(key: string, fallback: T): T {
   try {

@@ -272,6 +272,13 @@ code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 6px; fo
 }
 .counter strong { font-weight: 600; font-variant-numeric: tabular-nums; }
 .counter-plain:hover { background: var(--fill-2); }
+.segmented-small { flex-shrink: 0; }
+.segmented-small button {
+  min-width: 0;
+  white-space: nowrap;
+  padding: 4px 10px;
+  font-size: 13px;
+}
 .study-mode button {
   min-width: 0;
   padding: 5px 12px;

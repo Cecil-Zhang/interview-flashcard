@@ -81,3 +81,27 @@ describe('study modes', () => {
     expect(pickNext({ ...q, learning: [], fresh: [] }, undefined, 'new')).toBeNull()
   })
 })
+
+describe('due order', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const pool = [card('short', 'a.md'), card('long', 'a.md'), card('b-must', 'b.md', ['must-know'])]
+  // short: interval 1d, due 2 days ago. long: interval 6d, due 5 days ago. b-must: due 1 day ago.
+  const log: ReviewEntry[] = [
+    { c: 'short', t: day2 - 3 * DAY, g: 3 },
+    { c: 'long', t: day2 - 12 * DAY, g: 3 },
+    { c: 'long', t: day2 - 11 * DAY, g: 3 },
+    { c: 'b-must', t: day2 - 2 * DAY, g: 3 },
+  ]
+  const states = computeStates(log)
+
+  it('priority: most overdue relative to interval, boosted by tag weight', () => {
+    const q = buildQueue(pool, states, tags, log, 0, day2, 'priority')
+    // short: 1 + 2/1 = 3; b-must: (1 + 1/1) × 2 = 4; long: 1 + 5/6 ≈ 1.8
+    expect(q.due.map((c) => c.id)).toEqual(['b-must', 'short', 'long'])
+  })
+
+  it('oldest: earliest due date first, ignoring interval and tags', () => {
+    const q = buildQueue(pool, states, tags, log, 0, day2, 'oldest')
+    expect(q.due.map((c) => c.id)).toEqual(['long', 'short', 'b-must'])
+  })
+})

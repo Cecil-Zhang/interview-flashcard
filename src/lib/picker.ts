@@ -1,6 +1,7 @@
 /**
  * Chooses the next card:
- *   1. Due cards — most overdue (relative to their interval) first, boosted by tag weight.
+ *   1. Due cards — by default most overdue (relative to their interval) first, boosted by tag
+ *      weight; with the 'oldest' due order, first come first served (earliest due date first).
  *   2. New cards — up to the daily new-card limit. Higher tag weight first, then shuffled
  *      across all files with a seed that changes daily (same order on every device that day).
  *   3. Nothing left — null (the UI offers "practice anyway", which picks the weakest cards).
@@ -92,6 +93,8 @@ export function newCardsToday(log: ReviewEntry[], now: number): number {
 }
 
 export type StudyMode = 'mixed' | 'due' | 'new'
+/** 'priority': most overdue relative to interval × tag weight. 'oldest': earliest due date first. */
+export type DueOrder = 'priority' | 'oldest'
 
 export interface Queue {
   due: Card[]
@@ -107,6 +110,7 @@ export function buildQueue(
   log: ReviewEntry[],
   newPerDay: number,
   now: number,
+  dueOrder: DueOrder = 'priority',
 ): Queue {
   const due = cards
     .filter((c) => {
@@ -115,6 +119,7 @@ export function buildQueue(
     })
     .map((c) => {
       const s = states.get(c.id)!
+      if (dueOrder === 'oldest') return { c, score: now - s.due }
       const overdue = (now - s.due) / Math.max(s.interval * DAY, DAY)
       return { c, score: (1 + overdue) * tagWeight(c, tags) }
     })

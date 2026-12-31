@@ -361,9 +361,14 @@ $$
 - Explore quickly: bandit algorithms (ε-greedy, Thompson sampling) to learn preferences in a few interactions.
 
 **New items:**
-- Content-based features: text, image and audio embeddings, category, creator. The item tower can embed new items from these features without any interaction history.
+- Content-based features: text, image and audio embeddings, category, creator. 
+  - The item tower can embed new items from these features without any interaction history.
+  - Use these features to find similar items and average their embeddings
+  - Use these features to estimate the embedding for item tower
+  - Use these features to do k-means retrieval
+- Retrieval by category/keyword/author/look-alike
+- Designated retrieval pool
 - Boost exploration: give a small, controlled share of impressions to fresh items, then decide based on early engagement.
-- Borrow from similar items or the creator's historical performance.
 
 The general principle: rely on **content and context** features until enough **collaborative** signal exists.
 

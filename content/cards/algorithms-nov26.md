@@ -176,7 +176,7 @@ class Solution:
         return dp[n-1] if dp[n-1] != n else -1
 ```
 
-## 48. Rotate Image
+## 48. Rotate Image {#48-rotate-image}
 <!-- tags: arrays | difficulty: medium -->
 You are given an n x n 2D matrix representing an image, rotate the image by 90 degrees (clockwise).
 
@@ -213,7 +213,7 @@ class Solution:
 ```
 
 
-## 54. Spiral Matrix
+## 54. Spiral Matrix {#54-spiral-matrix}
 <!-- tags: arrays | difficulty: medium -->
 Given an m x n matrix, return all elements of the matrix in spiral order.
 

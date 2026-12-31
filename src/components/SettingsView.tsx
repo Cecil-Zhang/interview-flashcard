@@ -132,7 +132,31 @@ export function SettingsView({ settings, history, hidden, onRestore, syncStatus,
               </div>
             </div>
           </div>
+          <div className="row">
+            <span className="row-title">Due order</span>
+            <div className="segmented segmented-small" role="group" aria-label="Due card order">
+              <button
+                type="button"
+                className={settings.dueOrder === 'priority' ? 'is-active' : ''}
+                onClick={() => onUpdate({ dueOrder: 'priority' })}
+              >
+                Priority
+              </button>
+              <button
+                type="button"
+                className={settings.dueOrder === 'oldest' ? 'is-active' : ''}
+                onClick={() => onUpdate({ dueOrder: 'oldest' })}
+              >
+                Oldest first
+              </button>
+            </div>
+          </div>
         </div>
+        <p className="section-footer">
+          {settings.dueOrder === 'oldest'
+            ? 'Due cards come in the order they became due, earliest first.'
+            : 'Cards most overdue relative to their interval come first, boosted by tag weight (e.g. Must know).'}
+        </p>
       </section>
 
       <HiddenCards title="Snoozed" items={hidden.filter((h) => h.status.kind === 'snoozed')} onRestore={onRestore} />

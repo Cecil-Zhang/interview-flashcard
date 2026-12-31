@@ -97,8 +97,8 @@ export default function App() {
   // Snoozed and suspended cards never come up in Study (due, new or practice).
   const studyCards = useMemo(() => filtered.filter((c) => !statuses.has(c.id)), [filtered, statuses])
   const queue = useMemo(
-    () => buildQueue(studyCards, states, tags, log, settings.newPerDay, now),
-    [studyCards, states, tags, log, settings.newPerDay, now],
+    () => buildQueue(studyCards, states, tags, log, settings.newPerDay, now, settings.dueOrder),
+    [studyCards, states, tags, log, settings.newPerDay, now, settings.dueOrder],
   )
 
   const mode = settings.studyMode
